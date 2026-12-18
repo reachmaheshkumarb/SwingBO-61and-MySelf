@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swing BO 61 — NSE Screener & Backtester</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261218h" />
+  <script src="/static/plotly.min.js"></script>
+  <script src="/static/chart_renderer.js?v=20261218h"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">61</div>
+      <div>
+        <h1>Swing BO 61</h1>
+        <div class="brand-sub">NSE Multi-Strategy Screener &amp; Sub-Second Backtester</div>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="status-pill" id="storeStatusPill">
+        <span class="status-dot" id="storeDot"></span>
+        <span id="storeStatusText">Checking local cache...</span>
+      </div>
+
+      <select id="globalStrategy" title="Select Trading Strategy" style="border-color: var(--accent);">
+        <option value="weekly_bo_52w">Strategy 1: 52W Weekly Breakout (200/400 SMA)</option>
+        <option value="mtf_sma9_high_cross" selected>Strategy 2: MTF 9-SMA(High) Crossover (D/W/M)</option>
+      </select>
+
+      <select id="globalUniverse" title="Stock Universe"></select>
+
+      <select id="historyYears" title="History to download">
+        <option value="12">12 Years History</option>
+        <option value="15" selected>15 Years History</option>
+        <option value="20">20 Years History</option>
+        <option value="25">Max History</option>
+      </select>
+
+      <button class="btn btn-success" id="btnDownloadFull" title="Download all OHLCV + Market Cap for selected universe and persist locally">
+        ⬇ Download All Data
+      </button>
+      <button class="btn" id="btnDownloadQuick" title="Refresh last 30 days for selected universe">
+        ↻ Quick Refresh
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Download Progress Banner -->
+    <div class="progress-banner hidden" id="downloadBanner">
+      <div class="progress-header">
+        <div>
+          <strong id="dlPhaseLabel">Downloading...</strong>
+          <span id="dlMessage" style="margin-left: 8px; color: var(--text-muted);"></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span id="dlPctLabel">0%</span>
+          <button class="btn btn-danger btn-sm" id="btnCancelDownload">Cancel</button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="dlProgressFill" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="screenerTab">🔍 Stock Screener (Filter)</button>
+      <button class="tab-btn" data-tab="backtestTab">⚡ Portfolio Backtester</button>
+      <button class="tab-btn" data-tab="dataTab">💾 Local Data &amp; Universes</button>
+    </div>
+
+    <!-- TAB 1: SCREENER -->
+    <section id="screenerTab">
+      <div class="card">
+        <div class="card-title">
+          <span id="screenerCardTitle">Cash Segment Filter Conditions (Strategy 2 — All Must Pass)</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="scrPreset" title="Active Exit / Risk Option applied to Screener & Backtest">
+              <option value="opt1_fixed_1y" selected>Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, High, MP 30)</option>
+              <option value="opt2_dyn5_comp">Option #2: Dynamic 5% Equity (SL 16%, TSL 10%@12%, High, MP 25)</option>
+              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, Close, MP 30)</option>
+              <option value="opt_cons_1y">Option: Conservative 1Y (SL 8%, TSL 10%@15%, BE 10%, MP 30)</option>
+              <option value="default">Option: Strategy Default</option>
+            </select>
+            <span class="status-pill" id="scrActiveOptionPill" style="padding:3px 10px; font-size:11.5px;">Option #1 (Fixed ₹10k)</span>
+            <span class="speed-badge hidden" id="screenerSpeedBadge"></span>
+            <button type="button" class="btn btn-sm" id="btnToggleScreenerCard" title="Collapse or expand filter box">▲ Hide Filters</button>
+          </div>
+        </div>
+
+        <div id="screenerFilterBody">
+
+        <!-- Strategy 1 Condition Chips -->
+        <div class="conditions-strip" id="chipsStrat1">
+          <span class="cond-chip">Weekly Close &gt; 1w ago Max(52, Weekly High)</span>
+          <span class="cond-chip">Market Cap &ge; ₹300 Cr</span>
+          <span class="cond-chip">Daily Close &gt; Daily SMA(200)</span>
+          <span class="cond-chip">Daily Close &gt; Daily SMA(400)</span>
+          <span class="cond-chip">Weekly Close &gt; Weekly SMA(200)</span>
+          <span class="cond-chip">Weekly Close &gt; Weekly SMA(400)</span>
+        </div>
+
+        <!-- Strategy 2 Condition Chips -->
+        <div class="conditions-strip hidden" id="chipsStrat2">
+          <span class="cond-chip">Daily Close Crossed above Daily SMA(Daily High, 9)</span>
+          <span class="cond-chip">Weekly Close Crossed above Weekly SMA(Weekly High, 9)</span>
+          <span class="cond-chip">Monthly Close Crossed above Monthly SMA(Monthly High, 9)</span>
+          <span class="cond-chip">Market Cap &ge; ₹500 Cr</span>
+          <span class="cond-chip">Daily Close &lt; ₹1000</span>
+        </div>
+
+        <!-- Shared & Dependent Strategy Parameters -->
+        <div class="form-grid">
+          <div class="field">
+            <label>From Date (Blank = Latest)</label>
+            <input type="date" id="scrStartDate" />
+          </div>
+          <div class="field">
+            <label>To Date (Blank = Latest)</label>
+            <input type="date" id="scrEndDate" />
+          </div>
+          <div class="field">
+            <label>Quick Date Range</label>
+            <div class="range-pills">
+              <button type="button" class="btn btn-sm scr-range-btn" data-days="0">1D</button>
+              <button type="button" class="btn btn-sm scr-range-btn" data-days="7">Weekly</button>
+              <button type="button" class="btn btn-sm scr-range-btn" data-days="30">Monthly</button>
+              <button type="button" class="btn btn-sm scr-range-btn" data-days="90">3M</button>
+              <button type="button" class="btn btn-sm scr-range-btn" data-days="180">6M</button>
+            </div>
+          </div>
+
+          <!-- Strategy 1 Dependent Inputs -->
+          <div class="field s1-param">
+            <label>Breakout Lookback (Weeks)</label>
+            <input type="number" id="scrBreakoutWeeks" value="52" min="4" max="260" />
+          </div>
+          <div class="field s1-param">
+            <label>Min Market Cap (₹ Cr)</label>
+            <input type="number" id="scrMinMcap" value="300" min="0" step="50" />
+          </div>
+          <div class="field s1-param">
+            <label>Daily Fast SMA</label>
+            <input type="number" id="scrDailyFast" value="200" min="5" max="1000" />
+          </div>
+          <div class="field s1-param">
+            <label>Daily Slow SMA</label>
+            <input type="number" id="scrDailySlow" value="400" min="5" max="1000" />
+          </div>
+          <div class="field s1-param">
+            <label>Weekly Fast SMA</label>
+            <input type="number" id="scrWeeklyFast" value="200" min="5" max="1000" />
+          </div>
+          <div class="field s1-param">
+            <label>Weekly Slow SMA</label>
+            <input type="number" id="scrWeeklySlow" value="400" min="5" max="1000" />
+          </div>
+          <div class="field s1-param">
+            <label>&nbsp;</label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="scrWeekEndOnly" />
+              Week-End Bar Only
+            </label>
+          </div>
+
+          <!-- Strategy 2 Dependent Inputs -->
+          <div class="field s2-param hidden">
+            <label>Daily SMA(High) Period</label>
+            <input type="number" id="scrS2DailyP" value="9" min="2" max="200" />
+          </div>
+          <div class="field s2-param hidden">
+            <label>Weekly SMA(High) Period</label>
+            <input type="number" id="scrS2WeeklyP" value="9" min="2" max="200" />
+          </div>
+          <div class="field s2-param hidden">
+            <label>Monthly SMA(High) Period</label>
+            <input type="number" id="scrS2MonthlyP" value="9" min="2" max="200" />
+          </div>
+          <div class="field s2-param hidden">
+            <label>Min Market Cap (₹ Cr)</label>
+            <input type="number" id="scrS2MinMcap" value="500" min="0" step="50" />
+          </div>
+          <div class="field s2-param hidden">
+            <label>Max Daily Close (₹)</label>
+            <input type="number" id="scrS2MaxPrice" value="1000" min="0" step="50" />
+          </div>
+
+          <!-- Common Screener Controls -->
+          <div class="field">
+            <label title="Optional Layer 2 institutional buyer filter applied AFTER Layer 1 conditions">Layer 2: Institutional Filter</label>
+            <select id="scrLayer2">
+              <option value="none" selected>Off (Layer 1 Only)</option>
+              <option value="near_52h_15">Near 52W High (-15%)</option>
+              <option value="inst_obv">Inst. Leadership + OBV↑</option>
+              <option value="inst_trend_obv">Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
+              <option value="inst_vol_10d">Inst. High Hit Rate (+10D 1.5x Vol)</option>
+              <option value="inst_fvg_15d">Inst. Imbalance (52W + Bullish FVG)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="scrApplyExits" checked />
+              Apply SL/TP/TSL Exits
+            </label>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <label class="checkbox-row" title="When scanning a date range, enforce the active preset's Max Concurrent Stocks limit">
+              <input type="checkbox" id="scrCapMaxOpen" checked />
+              Cap Open ≤ MP (<span id="scrMaxOpenVal">30</span>)
+            </label>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="scrIncludeMissingMcap" />
+              Include Missing MCap
+            </label>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button class="btn btn-primary" id="btnRunScreener">▶ Run Screener</button>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid-single hidden" id="scrKpiGrid"></div>
+
+      <div class="card">
+        <div class="table-toolbar">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <strong id="scrSummaryText">Run screener to view matching stocks.</strong>
+            <div style="display:inline-flex; gap:6px; align-items:center;">
+              <button class="btn btn-sm" id="btnScrPrevDay" disabled title="Scan previous NSE trading day">◀ Prev Day</button>
+              <button class="btn btn-sm" id="btnScrNextDay" disabled title="Scan next NSE trading day">Next Day ▶</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="scrFilterStatus" title="Filter screener results by status or exit reason">
+              <option value="ALL">All Signals</option>
+              <option value="OPEN">Open Positions</option>
+              <option value="CLOSED">Closed Trades</option>
+              <option value="Take Profit">Take Profit</option>
+              <option value="Trailing SL">Trailing SL</option>
+              <option value="Breakeven SL">Breakeven SL</option>
+              <option value="Stop Loss">Stop Loss</option>
+            </select>
+            <input type="text" id="scrSearch" placeholder="Search symbol / company..." style="width:200px;" />
+            <button class="btn btn-sm" id="btnExportScreenerCsv">⬇ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table id="screenerTable">
+            <thead id="screenerHead"></thead>
+            <tbody id="screenerBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: BACKTESTER -->
+    <section id="backtestTab" class="hidden">
+      <div class="card">
+        <div class="card-title">
+          <span id="btConfigTitle">Backtest Configuration — Strategy 1: 52W Weekly Breakout</span>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="btPreset" title="Quickly load a saved risk/sizing preset">
+              <option value="opt1_fixed_1y" selected>Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, High, MP 30)</option>
+              <option value="opt2_dyn5_comp">Option #2: Dynamic 5% Equity (SL 16%, TSL 10%@12%, High, MP 25)</option>
+              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, Close, MP 30)</option>
+              <option value="opt_cons_1y">Conservative 1Y (SL 8%, TSL 10%@15%, BE 10%, MP 30)</option>
+              <option value="default">Preset: Strategy Default</option>
+            </select>
+            <span class="speed-badge hidden" id="btSpeedBadge"></span>
+            <button class="btn btn-primary" id="btnRunBacktest">⚡ Run Backtest</button>
+            <button type="button" class="btn btn-sm" id="btnToggleBtCard" title="Collapse or expand configuration box">▲ Hide Config</button>
+          </div>
+        </div>
+
+        <div class="split-grid" id="btConfigBody">
+          <!-- Capital & Position Sizing -->
+          <div class="sub-panel">
+            <h4>Capital &amp; Position Sizing</h4>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+              <div class="field">
+                <label>Max Capital (₹)</label>
+                <input type="number" id="btMaxCapital" value="100000" min="1000" step="10000" />
+              </div>
+              <div class="field">
+                <label>Per Stock Min / Base (₹)</label>
+                <input type="number" id="btPerStock" value="10000" min="500" step="1000" />
+              </div>
+              <div class="field">
+                <label>Position Sizing Mode</label>
+                <select id="btSizingMode">
+                  <option value="fixed" selected>Fixed ₹ Per Stock</option>
+                  <option value="equity_pct">Dynamic % of Equity (Compounding)</option>
+                </select>
+              </div>
+              <div class="field hidden" id="btEquityPctField">
+                <label>% of Current Equity / Stock</label>
+                <input type="number" id="btEquityPct" value="3.33" min="0.5" max="100" step="0.25" />
+              </div>
+              <div class="field">
+                <label>Max Concurrent Stocks</label>
+                <input type="number" id="btMaxPositions" value="20" min="1" max="500" step="1" />
+              </div>
+              <div class="field">
+                <label>Slippage (%)</label>
+                <input type="number" id="btSlippage" value="0.0" min="0" max="5" step="0.05" />
+              </div>
+              <div class="field">
+                <label>Slot Priority (When &gt;1 Signal)</label>
+                <select id="btRankBy">
+                  <option value="breakout_pct" selected>Highest Signal Strength %</option>
+                  <option value="volume_ratio">Highest Volume Surge</option>
+                  <option value="market_cap">Highest Market Cap</option>
+                </select>
+              </div>
+            </div>
+            <label class="checkbox-row" style="margin-top:6px;">
+              <input type="checkbox" id="btReinvest" checked />
+              Reinvest realized profits (allows up to Max Concurrent Stocks)
+            </label>
+          </div>
+
+          <!-- Risk Management: SL, TP, Trailing SL -->
+          <div class="sub-panel">
+            <h4>Stop Loss, Take Profit &amp; Trailing SL</h4>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+              <div class="field">
+                <label>Stop Loss % (0 = Off)</label>
+                <input type="number" id="btSlPct" value="8.0" min="0" max="90" step="0.5" />
+              </div>
+              <div class="field">
+                <label>Take Profit % (0 = Off)</label>
+                <input type="number" id="btTpPct" value="25.0" min="0" max="500" step="1" />
+              </div>
+              <div class="field">
+                <label>Trailing SL %</label>
+                <input type="number" id="btTslPct" value="10.0" min="0" max="90" step="0.5" />
+              </div>
+              <div class="field">
+                <label>Trailing Activation % (0 = Immediate)</label>
+                <input type="number" id="btTslAct" value="0.0" min="0" max="200" step="1" />
+              </div>
+              <div class="field">
+                <label>Trail From Reference</label>
+                <select id="btTrailRef">
+                  <option value="high" selected>Highest High</option>
+                  <option value="close">Highest Close</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Breakeven Trigger % (0 = Off)</label>
+                <input type="number" id="btBreakeven" value="0.0" min="0" max="100" step="1" />
+              </div>
+            </div>
+            <label class="checkbox-row" style="margin-top:6px;">
+              <input type="checkbox" id="btEnableTsl" checked />
+              Enable Trailing Stop Loss
+            </label>
+          </div>
+
+          <!-- Date Range & Execution Rules -->
+          <div class="sub-panel">
+            <h4>Date Window &amp; Execution Rules</h4>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+              <div class="field">
+                <label>Start Date</label>
+                <input type="date" id="btStartDate" />
+              </div>
+              <div class="field">
+                <label>End Date</label>
+                <input type="date" id="btEndDate" />
+              </div>
+              <div class="field s1-bt-only">
+                <label>Signal Evaluation</label>
+                <select id="btSignalTiming">
+                  <option value="week_end" selected>Week-End Close (Confirmed Weekly)</option>
+                  <option value="daily_live">Daily (First Day Breaking Out)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Entry Price</label>
+                <select id="btEntryMode">
+                  <option value="next_open" selected>Next Trading Day Open</option>
+                  <option value="signal_close">Signal Day Close</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>SL / TP Trigger Mode</label>
+                <select id="btExitExec">
+                  <option value="intraday" selected>Intraday High / Low</option>
+                  <option value="close">Daily Close Only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label title="Pause new entries when fewer than X% of stocks are above 200D SMA (e.g., 45 reduces bear-market drawdown)">Min Market Breadth % (&gt;200 SMA)</label>
+                <input type="number" id="btMinBreadth" value="0" min="0" max="100" step="5" />
+              </div>
+              <div class="field">
+                <label title="Optional Layer 2 institutional buyer filter applied AFTER Layer 1 conditions">Layer 2: Institutional Filter</label>
+                <select id="btLayer2">
+                  <option value="none" selected>Off (Layer 1 Only)</option>
+                  <option value="near_52h_15">Near 52W High (-15%)</option>
+                  <option value="inst_obv">Inst. Leadership + OBV↑</option>
+                  <option value="inst_trend_obv">Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
+                  <option value="inst_vol_10d">Inst. High Hit Rate (+10D 1.5x Vol)</option>
+                  <option value="inst_fvg_15d">Inst. Imbalance (52W + Bullish FVG)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Quick Range</label>
+                <div class="range-pills">
+                  <button type="button" class="btn btn-sm range-btn" data-years="1">1Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="2">2Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="3">3Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="5">5Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="0">Max</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:4px;">
+              <label class="checkbox-row s1-bt-only">
+                <input type="checkbox" id="btFreshOnly" />
+                Fresh Breakout Only
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="btApplyMcap" checked />
+                Apply MCap &ge; Filter
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Backtest Results -->
+      <div id="btResultsSection" class="hidden">
+        <div class="kpi-grid-single" id="btKpiGrid"></div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Portfolio Equity Curve &amp; Drawdown</span>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <span id="btRangeLabel" style="font-size:12px; color:var(--text-muted);"></span>
+              <button type="button" class="btn btn-sm" id="btnEquityLogScale" title="Toggle logarithmic Y-axis to inspect compounding across all years">Log Scale</button>
+            </div>
+          </div>
+          <div id="equityChart" style="width:100%; height:350px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="table-toolbar">
+            <div>
+              <strong>Trade Log</strong>
+              <span id="btTradeCountLabel" style="color:var(--text-muted); margin-left:8px; font-size:12px;"></span>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <select id="btFilterStatus">
+                <option value="ALL">All Trades</option>
+                <option value="OPEN">Open Positions</option>
+                <option value="CLOSED">Closed Trades</option>
+                <option value="Take Profit">Take Profit</option>
+                <option value="Trailing SL">Trailing SL</option>
+                <option value="Breakeven SL">Breakeven SL</option>
+                <option value="Stop Loss">Stop Loss</option>
+              </select>
+              <input type="text" id="btSearch" placeholder="Filter symbol..." style="width:160px;" />
+              <button class="btn btn-sm" id="btnExportTradesCsv">⬇ Export CSV</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table id="tradesTable">
+              <thead>
+                <tr>
+                  <th data-col="symbol">Symbol</th>
+                  <th data-col="status">Status</th>
+                  <th data-col="breakout_date">Signal Day</th>
+                  <th data-col="prev_52w_high">Ref Level</th>
+                  <th data-col="entry_date">Entered Date</th>
+                  <th data-col="entry_price">Entry ₹ (Open)</th>
+                  <th data-col="exit_date">Exit Date</th>
+                  <th data-col="exit_price">Exit ₹</th>
+                  <th data-col="shares">Qty</th>
+                  <th data-col="invested">Invested ₹</th>
+                  <th data-col="pnl">P&amp;L ₹</th>
+                  <th data-col="return_pct">Growth %</th>
+                  <th data-col="max_gain_pct">Max Gain %</th>
+                  <th data-col="holding_days">Days</th>
+                  <th data-col="exit_reason">Exit Reason</th>
+                  <th>Chart</th>
+                </tr>
+              </thead>
+              <tbody id="tradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: DATA & UNIVERSES -->
+    <section id="dataTab" class="hidden">
+      <div class="card">
+        <div class="card-title">
+          <span>Local Data Persistence &amp; Universe Coverage</span>
+          <button class="btn btn-sm" id="btnRefreshUniverses">↻ Refresh NSE Index Lists</button>
+        </div>
+        <p class="section-sub">
+          All downloaded OHLCV bars and Market Cap metadata are stored locally in <code>data/ohlcv.parquet</code> and
+          <code>data/metadata.parquet</code>, and pre-indexed into vectorized NumPy matrices on startup so screening and
+          backtesting run in a fraction of a second.
+        </p>
+
+        <div class="kpi-grid" id="dataKpiGrid"></div>
+
+        <div class="table-wrap" style="max-height: 420px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Universe Key</th>
+                <th>Name</th>
+                <th>Cached Symbols</th>
+                <th>Source</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="universesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Chart Popup Modal -->
+  <div class="modal-backdrop hidden" id="chartModal">
+    <div class="modal-box" id="chartModalBox">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span id="modalTitleText">SYMBOL</span>
+          <span class="badge badge-open" id="modalBreakoutBadge">Signal: --</span>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-sm btn-primary" id="btnTfDaily">Daily</button>
+          <button class="btn btn-sm" id="btnTfWeekly">Weekly</button>
+          <button class="btn btn-sm" id="btnTfMonthly">Monthly</button>
+          <button class="btn btn-sm" id="btnZoomIn" title="Zoom In">🔍+</button>
+          <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out">🔍−</button>
+          <button class="btn btn-sm" id="btnZoomReset" title="Reset centered on Breakout Day">↺ Center</button>
+          <button class="btn btn-sm" id="btnAllHistory">Full History</button>
+          <a id="modalMaxLink" href="#" target="_blank" class="btn btn-sm" title="Open interactive chart maximized in a new tab">
+            ↗ Maximize Chart
+          </a>
+          <a id="modalTvLink" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-primary" title="Expand chart on TradingView (NSE)">
+            ⛶ Expand (TradingView)
+          </a>
+          <button class="btn btn-sm btn-danger" id="btnCloseModal">✕ Close</button>
+        </div>
+      </div>
+      <div class="modal-meta" id="modalMetaBar"></div>
+      <div class="modal-chart-area">
+        <div id="popupChartDiv" style="width:100%; height:100%;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Symbol Hover Mini-Chart Card -->
+  <div class="hover-card hidden" id="symbolHoverCard">
+    <div class="hover-card-head">
+      <strong id="hoverCardTitle">SYMBOL</strong>
+      <span class="badge badge-open" id="hoverCardBadge">--</span>
+    </div>
+    <div class="hover-card-meta" id="hoverCardMeta"></div>
+    <div class="hover-card-chart" id="hoverCardChart"></div>
+  </div>
+
+  <script src="/static/app.js?v=20261218h"></script>
+</body>
+</html>

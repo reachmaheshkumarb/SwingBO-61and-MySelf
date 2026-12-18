@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chart — Swing BO 61</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261218h" />
+  <script src="/static/plotly.min.js"></script>
+  <script src="/static/chart_renderer.js?v=20261218h"></script>
+  <style>
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+    .full-wrap {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .full-chart {
+      flex: 1;
+      min-height: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="full-wrap">
+    <div class="modal-header">
+      <div class="modal-title">
+        <span id="chartTitle">Loading...</span>
+        <span class="badge badge-open" id="boBadge"></span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-sm btn-primary" id="btnTfDaily">Daily</button>
+        <button class="btn btn-sm" id="btnTfWeekly">Weekly</button>
+        <button class="btn btn-sm" id="btnTfMonthly">Monthly</button>
+        <button class="btn btn-sm" id="btnZoomIn" title="Zoom In">🔍+</button>
+        <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out">🔍−</button>
+        <button class="btn btn-sm" id="btnZoomReset" title="Reset centered on Breakout Day">↺ Center</button>
+        <button class="btn btn-sm" id="btnAllHistory">Full History</button>
+        <a id="tvLink" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-primary">⛶ TradingView</a>
+        <a href="/" class="btn btn-sm">← Back to Dashboard</a>
+      </div>
+    </div>
+    <div class="modal-meta" id="metaBar"></div>
+    <div class="full-chart" id="fullChartDiv"></div>
+  </div>
+
+  <script>
+    const pathParts = window.location.pathname.split("/");
+    const symbol = decodeURIComponent(pathParts[pathParts.length - 1] || "").toUpperCase();
+    const qs = new URLSearchParams(window.location.search);
+
+    const ctx = {
+      symbol,
+      strategy: qs.get("strategy") || "weekly_bo_52w",
+      breakout_date: qs.get("breakout_date") || "",
+      entry_date: qs.get("entry_date") || "",
+      entry_price: qs.get("entry_price") ? Number(qs.get("entry_price")) : null,
+      exit_date: qs.get("exit_date") || "",
+      exit_price: qs.get("exit_price") ? Number(qs.get("exit_price")) : null,
+      initial_sl: qs.get("initial_sl") ? Number(qs.get("initial_sl")) : null,
+      tp_price: qs.get("tp_price") ? Number(qs.get("tp_price")) : null,
+      prev_52w_high: qs.get("prev_52w_high") ? Number(qs.get("prev_52w_high")) : null,
+      exit_reason: qs.get("exit_reason") || "",
+      pnl: qs.get("pnl") ? Number(qs.get("pnl")) : null,
+      return_pct: qs.get("return_pct") ? Number(qs.get("return_pct")) : null,
+      growth_pct: qs.get("growth_pct") ? Number(qs.get("growth_pct")) : null,
+      breakout_weeks: Number(qs.get("breakout_weeks") || 52),
+      daily_sma_fast: Number(qs.get("daily_sma_fast") || 200),
+      daily_sma_slow: Number(qs.get("daily_sma_slow") || 400),
+      weekly_sma_fast: Number(qs.get("weekly_sma_fast") || 200),
+      weekly_sma_slow: Number(qs.get("weekly_sma_slow") || 400),
+      daily_sma_high_period: Number(qs.get("daily_sma_high_period") || 9),
+      weekly_sma_high_period: Number(qs.get("weekly_sma_high_period") || 9),
+      monthly_sma_high_period: Number(qs.get("monthly_sma_high_period") || 9),
+      sl_pct: qs.get("sl_pct") !== null ? Number(qs.get("sl_pct")) : 8,
+      tp_pct: qs.get("tp_pct") !== null ? Number(qs.get("tp_pct")) : 500,
+      enable_tsl: qs.get("enable_tsl") !== null ? qs.get("enable_tsl") === "1" : true,
+      tsl_pct: qs.get("tsl_pct") !== null ? Number(qs.get("tsl_pct")) : 10,
+      tsl_act_pct: qs.get("tsl_act_pct") !== null ? Number(qs.get("tsl_act_pct")) : 15,
+      be_pct: qs.get("be_pct") !== null ? Number(qs.get("be_pct")) : 10,
+      trail_ref: qs.get("trail_ref") || "high",
+      all_history: false,
+      sl_trail: null,
+    };
+
+    try {
+      const stored = localStorage.getItem(`swingbo_trail_${symbol}_${ctx.breakout_date}`);
+      if (stored) ctx.sl_trail = JSON.parse(stored);
+    } catch (_) {}
+
+    let currentTf = "daily";
+    let showAllHistory = false;
+
+    async function loadAndPlot() {
+      const params = new URLSearchParams({
+        strategy: ctx.strategy,
+        timeframe: currentTf,
+        all_history: showAllHistory ? "true" : "false",
+        breakout_weeks: String(ctx.breakout_weeks),
+        daily_sma_fast: String(ctx.daily_sma_fast),
+        daily_sma_slow: String(ctx.daily_sma_slow),
+        weekly_sma_fast: String(ctx.weekly_sma_fast),
+        weekly_sma_slow: String(ctx.weekly_sma_slow),
+        daily_sma_high_period: String(ctx.daily_sma_high_period),
+        weekly_sma_high_period: String(ctx.weekly_sma_high_period),
+        monthly_sma_high_period: String(ctx.monthly_sma_high_period),
+      });
+      if (ctx.breakout_date) params.set("breakout_date", ctx.breakout_date);
+      if (ctx.exit_date) params.set("exit_date", ctx.exit_date);
+
+      const res = await fetch(`/api/chart-data/${encodeURIComponent(symbol)}?${params.toString()}`);
+      if (!res.ok) {
+        document.getElementById("chartTitle").textContent = `${symbol} — Error loading chart`;
+        return;
+      }
+      const data = await res.json();
+      document.title = `${data.symbol} (${ctx.breakout_date || "Chart"}) — Swing BO 61`;
+      document.getElementById("chartTitle").textContent = `${data.symbol} — ${data.name || data.symbol}`;
+      document.getElementById("boBadge").textContent = ctx.breakout_date
+        ? `Signal: ${ctx.breakout_date}`
+        : `${currentTf.toUpperCase()} Chart`;
+
+      const metaParts = [
+        `<span>MCap: <strong>${data.market_cap_cr ? "₹" + data.market_cap_cr.toLocaleString("en-IN") + " Cr" : "N/A"}</strong></span>`,
+        `<span>Sector: <strong>${data.sector || "-"}</strong></span>`,
+      ];
+      if (ctx.prev_52w_high) metaParts.push(`<span>52W Level: <strong>₹${ctx.prev_52w_high.toFixed(2)}</strong></span>`);
+      if (ctx.entry_date && ctx.entry_price !== null) {
+        metaParts.push(`<span>Entry (Open): <strong>${ctx.entry_date} @ ₹${ctx.entry_price.toFixed(2)}</strong></span>`);
+      }
+      if (ctx.growth_pct !== null && !ctx.exit_date) {
+        const cls = ctx.growth_pct >= 0 ? "pos" : "neg";
+        metaParts.push(`<span>Growth from Entry: <strong class="${cls}">${ctx.growth_pct >= 0 ? "+" : ""}${ctx.growth_pct.toFixed(2)}%</strong></span>`);
+      }
+      if (ctx.exit_date) metaParts.push(`<span>Exit: <strong>${ctx.exit_date} @ ₹${ctx.exit_price?.toFixed(2)} (${ctx.exit_reason})</strong></span>`);
+      if (ctx.pnl !== null) {
+        const cls = ctx.pnl >= 0 ? "pos" : "neg";
+        metaParts.push(`<span>P&amp;L: <strong class="${cls}">₹${ctx.pnl.toFixed(2)} (${ctx.return_pct?.toFixed(2)}%)</strong></span>`);
+      }
+      if (data.layer2 && window.formatLayer2MetaHtml) {
+        const l2Html = window.formatLayer2MetaHtml(data.layer2);
+        if (l2Html) metaParts.push(`<span style="flex-basis:100%; margin-top:2px;">${l2Html}</span>`);
+      }
+      document.getElementById("metaBar").innerHTML = metaParts.join("");
+      document.getElementById("tvLink").href = `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(symbol)}`;
+
+      ctx.all_history = showAllHistory;
+      window.renderSwingChart("fullChartDiv", data, ctx);
+    }
+
+    function setTf(tf) {
+      currentTf = tf;
+      document.getElementById("btnTfDaily").classList.toggle("btn-primary", tf === "daily");
+      document.getElementById("btnTfWeekly").classList.toggle("btn-primary", tf === "weekly");
+      document.getElementById("btnTfMonthly").classList.toggle("btn-primary", tf === "monthly");
+      loadAndPlot();
+    }
+
+    document.getElementById("btnTfDaily").onclick = () => setTf("daily");
+    document.getElementById("btnTfWeekly").onclick = () => setTf("weekly");
+    document.getElementById("btnTfMonthly").onclick = () => setTf("monthly");
+    document.getElementById("btnZoomIn").onclick = () => window.zoomSwingChart("fullChartDiv", 0.65);
+    document.getElementById("btnZoomOut").onclick = () => window.zoomSwingChart("fullChartDiv", 1.55);
+    document.getElementById("btnZoomReset").onclick = () => window.zoomSwingChart("fullChartDiv", 0);
+    document.getElementById("btnAllHistory").onclick = (e) => {
+      showAllHistory = !showAllHistory;
+      e.target.classList.toggle("btn-primary", showAllHistory);
+      loadAndPlot();
+    };
+
+    loadAndPlot();
+  </script>
+</body>
+</html>
