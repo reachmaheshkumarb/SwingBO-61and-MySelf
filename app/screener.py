@@ -91,8 +91,10 @@ def _simulate_signal_forward(
         return {
             "status": "PENDING",
             "entry_date": None,
+            "entry_time": None,
             "entry_price": None,
             "exit_date": None,
+            "exit_time": None,
             "exit_price": None,
             "latest_date": latest_date,
             "latest_price": latest_price,
@@ -112,8 +114,10 @@ def _simulate_signal_forward(
         return {
             "status": "PENDING",
             "entry_date": entry_date,
+            "entry_time": None,
             "entry_price": None,
             "exit_date": None,
+            "exit_time": None,
             "exit_price": None,
             "latest_date": latest_date,
             "latest_price": latest_price,
@@ -197,11 +201,21 @@ def _simulate_signal_forward(
         gain_pct = (exit_px - entry_px) / entry_px * 100.0
         peak_seen = max(peak_px, float(sd.high[exit_idx]))
         max_gain_pct = (peak_seen - entry_px) / entry_px * 100.0
+        if exit_execution == "close":
+            exit_time = "15:30 IST"
+        else:
+            ex_o = float(sd.open[exit_idx])
+            if (exit_reason == "Take Profit" and ex_o >= tp_px) or (exit_reason != "Take Profit" and active_sl > 0 and ex_o <= active_sl):
+                exit_time = "09:15 IST"
+            else:
+                exit_time = "Intraday"
         return {
             "status": "CLOSED",
             "entry_date": entry_date,
+            "entry_time": "09:15 IST",
             "entry_price": round(entry_px, 2),
             "exit_date": sd.date_strs[exit_idx],
+            "exit_time": exit_time,
             "exit_price": round(exit_px, 2),
             "latest_date": latest_date,
             "latest_price": latest_price,
@@ -224,8 +238,10 @@ def _simulate_signal_forward(
     return {
         "status": "OPEN",
         "entry_date": entry_date,
+        "entry_time": "09:15 IST",
         "entry_price": round(entry_px, 2),
         "exit_date": latest_date,
+        "exit_time": "15:30 IST",
         "exit_price": latest_price,
         "latest_date": latest_date,
         "latest_price": latest_price,
@@ -248,14 +264,14 @@ def _compute_vol_ratio(sd: SymbolData, pos: int) -> tuple[int, float]:
 
 
 def run_screener(
-    universe_key: str = "NIFTY_500",
+    universe_key: str = "ALL_NSE",
     strategy: str = "weekly_bo_52w",
     scan_date: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
     # Strategy 1 params (weekly_bo_52w)
     breakout_weeks: int = 52,
-    min_market_cap_cr: float = 300.0,
+    min_market_cap_cr: float = 500.0,
     daily_sma_fast: int = 200,
     daily_sma_slow: int = 400,
     weekly_sma_fast: int = 200,
@@ -269,16 +285,16 @@ def run_screener(
     max_close_price: float = 1000.0,
     # Forward simulation / exit rules for screener table
     apply_exits: bool = True,
-    stop_loss_pct: float = 8.0,
-    take_profit_pct: float = 500.0,
+    stop_loss_pct: float = 16.0,
+    take_profit_pct: float = 15000.0,
     enable_trailing_sl: bool = True,
     trailing_sl_pct: float = 10.0,
-    trailing_activation_pct: float = 15.0,
+    trailing_activation_pct: float = 12.0,
     trail_reference: str = "high",
-    exit_execution: str = "close",
-    breakeven_trigger_pct: float = 10.0,
-    max_open_positions: int = 0,
-    layer2_filter: str = "none",
+    exit_execution: str = "intraday",
+    breakeven_trigger_pct: float = 0.0,
+    max_open_positions: int = 25,
+    layer2_filter: str = "inst_trend_obv",
     max_capital: float = 100000.0,
     per_stock_capital: float = 10000.0,
     data_store: MarketDataStore | None = None,

@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from app.config import CACHE_META_FILE, DATA_DIR, METADATA_FILE, OHLCV_FILE, UNIVERSE_DEFS
+import app.store as store_mod
+from app.config import CACHE_META_FILE, DATA_DIR, METADATA_FILE, OHLCV_FILE, UNIVERSE_DEFS, UNIVERSES_FILE
 from app.universe import get_universe_symbols, load_universes_raw, refresh_all_universes
 
 logger = logging.getLogger(__name__)
@@ -103,13 +104,15 @@ class DownloadManager:
     ) -> None:
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            # 1. Refresh all universe lists so user can switch between Nifty 50/500/All anytime
-            self._update(
-                phase="universes",
-                message="Refreshing NSE & Nifty index universe lists...",
-                progress_pct=5.0,
-            )
-            refresh_all_universes()
+            is_inc = mode == "incremental"
+            # 1. Refresh universe lists only on full sync (or if missing) so Flash Sync starts immediately
+            if (not is_inc) or (not UNIVERSES_FILE.exists()):
+                self._update(
+                    phase="universes",
+                    message="Refreshing NSE & Nifty index universe lists...",
+                    progress_pct=5.0,
+                )
+                refresh_all_universes()
             symbols = get_universe_symbols(universe_key)
             if not symbols:
                 raise RuntimeError(f"No symbols found for universe '{universe_key}'. Check internet connectivity.")
@@ -117,10 +120,16 @@ class DownloadManager:
             total = len(symbols)
             period = "max" if history_years >= 25 else f"{max(8, int(history_years))}y"
 
-            # Inspect existing local Parquet to download ONLY missing symbols or missing dates
+            # Inspect existing dates fast from in-memory store when loaded, else Parquet
             sym_max_date: dict[str, pd.Timestamp] = {}
             sym_counts: dict[str, int] = {}
-            if OHLCV_FILE.exists():
+            ds_mem = store_mod.store
+            if ds_mem.loaded and ds_mem.symbols:
+                for s_name, sd_obj in ds_mem.symbols.items():
+                    if sd_obj.date_strs:
+                        sym_max_date[s_name] = pd.Timestamp(sd_obj.date_strs[-1])
+                        sym_counts[s_name] = len(sd_obj.date_strs)
+            elif OHLCV_FILE.exists():
                 try:
                     idx_df = pd.read_parquet(OHLCV_FILE, columns=["symbol", "date"])
                     if not idx_df.empty:
@@ -137,41 +146,65 @@ class DownloadManager:
             missing_syms: list[str] = []
             stale_by_start: dict[str, list[str]] = {}
             up_to_date_count = 0
+            active_cutoff = target_latest - timedelta(days=45)
 
             for s in symbols:
                 last_dt = sym_max_date.get(s)
                 cnt = sym_counts.get(s, 0)
                 if last_dt is None or cnt < 5:
-                    missing_syms.append(s)
+                    if not is_inc:
+                        missing_syms.append(s)
+                    else:
+                        up_to_date_count += 1
                 elif last_dt < target_latest:
-                    # Overlap 4 days to ensure no holiday gaps or split adjustments are missed
-                    start_str = (last_dt - timedelta(days=4)).strftime("%Y-%m-%d")
+                    if is_inc and last_dt < active_cutoff:
+                        # Skip long-delisted/suspended symbols during Flash Sync
+                        up_to_date_count += 1
+                        continue
+                    # In Flash Sync, pull only from last loaded date (1-day overlap) -> today
+                    overlap_days = 0 if is_inc else 4
+                    start_str = (last_dt - timedelta(days=overlap_days)).strftime("%Y-%m-%d")
                     stale_by_start.setdefault(start_str, []).append(s)
                 else:
                     up_to_date_count += 1
 
-            if mode == "incremental" and not sym_max_date:
-                # Fallback if incremental clicked with empty DB
+            if is_inc and not sym_max_date:
+                # Fallback if Flash Sync clicked with empty DB
                 missing_syms = list(symbols)
 
             total_to_fetch = len(missing_syms) + sum(len(v) for v in stale_by_start.values())
+            if is_inc and total_to_fetch == 0 and ds_mem.loaded:
+                latest_txt = target_latest.strftime("%Y-%m-%d")
+                self._update(
+                    running=False,
+                    phase="done",
+                    total_symbols=total,
+                    completed_symbols=total,
+                    ohlcv_rows=sum(sym_counts.values()),
+                    mcap_found=ds_mem.get_summary().get("mcap_available_count", 0),
+                    progress_pct=100.0,
+                    finished_at=datetime.now().isoformat(timespec="seconds"),
+                    message=f"Flash Sync: All active stocks already up-to-date through {latest_txt}!",
+                )
+                return
+
             self._update(
                 phase="ohlcv",
                 total_symbols=total,
                 completed_symbols=up_to_date_count,
                 message=(
-                    f"Optimal sync: {up_to_date_count} up-to-date (skipped), "
-                    f"{len(missing_syms)} new, {total_to_fetch - len(missing_syms)} incremental..."
+                    f"{'Flash Sync' if is_inc else 'Optimal sync'}: {up_to_date_count} skipped, "
+                    f"{len(missing_syms)} new, {total_to_fetch - len(missing_syms)} delta from last date..."
                 ),
-                progress_pct=8.0,
+                progress_pct=10.0,
             )
 
             new_frames: list[pd.DataFrame] = []
             full_replace_syms: set[str] = set(missing_syms)
             fetched_done = up_to_date_count
-            chunk_size = 60
+            chunk_size = 120 if is_inc else 60
 
-            # 2a. Download full history ONLY for missing symbols
+            # 2a. Download full history ONLY for missing symbols (full mode)
             if missing_syms:
                 miss_chunks = [missing_syms[i : i + chunk_size] for i in range(0, len(missing_syms), chunk_size)]
                 for idx, chunk in enumerate(miss_chunks):
@@ -181,46 +214,75 @@ class DownloadManager:
                     if df_batch is not None and not df_batch.empty:
                         new_frames.append(df_batch)
                     fetched_done += len(chunk)
-                    pct = 8.0 + 57.0 * (fetched_done / max(total, 1))
+                    pct = 10.0 + 57.0 * (fetched_done / max(total, 1))
                     self._update(
                         completed_symbols=fetched_done,
                         progress_pct=round(pct, 1),
                         message=f"Fetching new stocks batch {idx + 1}/{len(miss_chunks)} ({fetched_done}/{total})...",
                     )
 
-            # 2b. Download ONLY missing date ranges for stale symbols
-            for start_str, grp_syms in sorted(stale_by_start.items()):
-                grp_chunks = [grp_syms[i : i + chunk_size] for i in range(0, len(grp_syms), chunk_size)]
-                for idx, chunk in enumerate(grp_chunks):
+            # 2b. Download ONLY delta date ranges in parallel batches
+            if stale_by_start:
+                inc_jobs: list[tuple[str, list[str]]] = []
+                for start_str, grp_syms in sorted(stale_by_start.items()):
+                    for i in range(0, len(grp_syms), chunk_size):
+                        inc_jobs.append((start_str, grp_syms[i : i + chunk_size]))
+
+                def _fetch_job(job: tuple[str, list[str]]) -> tuple[int, pd.DataFrame | None]:
+                    s_dt, syms = job
                     if self._cancel_event.is_set():
-                        raise InterruptedError("Download cancelled by user.")
-                    df_batch = self._download_yf_chunk([f"{s}.NS" for s in chunk], start=start_str)
-                    if df_batch is not None and not df_batch.empty:
-                        new_frames.append(df_batch)
-                    fetched_done += len(chunk)
-                    pct = 8.0 + 57.0 * (fetched_done / max(total, 1))
-                    self._update(
-                        completed_symbols=fetched_done,
-                        progress_pct=round(pct, 1),
-                        message=f"Fetching missing days from {start_str} ({fetched_done}/{total})...",
-                    )
+                        return len(syms), None
+                    df_b = self._download_yf_chunk([f"{s}.NS" for s in syms], start=s_dt)
+                    return len(syms), df_b
+
+                max_workers = min(6, len(inc_jobs))
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(_fetch_job, jb) for jb in inc_jobs]
+                    for fut in as_completed(futures):
+                        if self._cancel_event.is_set():
+                            raise InterruptedError("Download cancelled by user.")
+                        cnt_done, df_batch = fut.result()
+                        if df_batch is not None and not df_batch.empty:
+                            new_frames.append(df_batch)
+                        fetched_done += cnt_done
+                        pct = 10.0 + 57.0 * (fetched_done / max(total, 1))
+                        self._update(
+                            completed_symbols=fetched_done,
+                            progress_pct=round(pct, 1),
+                            message=f"Flash Sync fetching delta ({fetched_done}/{total})...",
+                        )
 
             if not new_frames and not OHLCV_FILE.exists():
                 raise RuntimeError("No OHLCV data returned from Yahoo Finance. Check network connection.")
 
+            if is_inc and not new_frames:
+                latest_txt = ds_mem.all_dates[-1] if ds_mem.all_dates else target_latest.strftime("%Y-%m-%d")
+                self._update(
+                    running=False,
+                    phase="done",
+                    completed_symbols=total,
+                    ohlcv_rows=sum(sym_counts.values()),
+                    mcap_found=ds_mem.get_summary().get("mcap_available_count", 0),
+                    progress_pct=100.0,
+                    finished_at=datetime.now().isoformat(timespec="seconds"),
+                    message=f"Flash Sync: No newer NSE bars posted yet (latest cached: {latest_txt}).",
+                )
+                return
+
             self._update(
                 phase="persisting_ohlcv",
                 message="Merging & compressing OHLCV data to local Parquet...",
-                progress_pct=67.0,
+                progress_pct=68.0,
             )
 
+            delta_df = pd.concat(new_frames, ignore_index=True) if new_frames else pd.DataFrame()
             merged_ohlcv, split_syms = self._merge_and_save_ohlcv(new_frames, full_replace_syms=full_replace_syms)
             if split_syms:
                 # Re-download full split-adjusted history ONLY for symbols that had a split/bonus
                 self._update(
                     phase="ohlcv",
                     message=f"Detected split/bonus on {len(split_syms)} stocks; refreshing full adjusted history...",
-                    progress_pct=68.5,
+                    progress_pct=69.5,
                 )
                 split_frames: list[pd.DataFrame] = []
                 s_list = sorted(split_syms)
@@ -234,20 +296,28 @@ class DownloadManager:
 
             ohlcv_rows = len(merged_ohlcv)
 
-            # 3. Download Market Cap (₹ Crores) ONLY for missing or stale (>7d) symbols
-            self._update(
-                phase="market_cap",
-                completed_symbols=0,
-                ohlcv_rows=ohlcv_rows,
-                message=f"Checking cached Market Cap for {total} stocks...",
-                progress_pct=70.0,
-            )
-            mcap_map, mcap_updated_map = self._fetch_market_caps_parallel(symbols)
+            # 3. Skip Market Cap HTTP fetches on Flash Sync when METADATA_FILE already exists
+            if is_inc and METADATA_FILE.exists():
+                mcap_map, mcap_updated_map = {}, {}
+                if ds_mem.loaded and ds_mem.mcap_vec is not None:
+                    for i, s_u in enumerate(ds_mem.symbol_list):
+                        v = ds_mem.mcap_vec[i]
+                        if not np.isnan(v):
+                            mcap_map[s_u] = float(v)
+            else:
+                self._update(
+                    phase="market_cap",
+                    completed_symbols=0,
+                    ohlcv_rows=ohlcv_rows,
+                    message=f"Checking cached Market Cap for {total} stocks...",
+                    progress_pct=70.0,
+                )
+                mcap_map, mcap_updated_map = self._fetch_market_caps_parallel(symbols)
 
             # 4. Merge & persist metadata
             self._update(
                 phase="persisting_meta",
-                message="Saving metadata & rebuilding ultra-fast backtest cache...",
+                message="Saving metadata & updating in-memory matrix cache...",
                 progress_pct=93.0,
             )
             mcap_count = self._save_metadata(symbols, mcap_map, mcap_updated_map, merged_ohlcv)
@@ -256,6 +326,7 @@ class DownloadManager:
                 "last_download_at": datetime.now().isoformat(timespec="seconds"),
                 "last_universe": universe_key,
                 "history_years": history_years,
+                "last_sync_mode": mode,
                 "total_symbols_in_db": int(merged_ohlcv["symbol"].nunique()) if not merged_ohlcv.empty else 0,
                 "total_ohlcv_rows": ohlcv_rows,
                 "min_date": str(merged_ohlcv["date"].min())[:10] if not merged_ohlcv.empty else None,
@@ -263,8 +334,14 @@ class DownloadManager:
             }
             CACHE_META_FILE.write_text(json.dumps(cache_meta, indent=2), encoding="utf-8")
 
-            if on_complete is not None:
+            if is_inc and not split_syms and ds_mem.loaded and not delta_df.empty:
+                summary_after = ds_mem.apply_incremental_delta(delta_df, cache_meta=cache_meta)
+                sync_ms = summary_after.get("load_time_ms", 0.0)
+            elif on_complete is not None:
                 on_complete()
+                sync_ms = ds_mem.load_time_ms
+            else:
+                sync_ms = 0.0
 
             self._update(
                 running=False,
@@ -275,8 +352,10 @@ class DownloadManager:
                 progress_pct=100.0,
                 finished_at=datetime.now().isoformat(timespec="seconds"),
                 message=(
-                    f"Ready! Persisted {ohlcv_rows:,} daily bars across "
-                    f"{cache_meta['total_symbols_in_db']} stocks ({mcap_count} with Market Cap)."
+                    f"{'Flash Sync' if is_inc else 'Ready'} through {cache_meta['max_date']}! "
+                    f"{len(delta_df):,} delta bars merged · Cache updated in {sync_ms:.0f} ms."
+                    if is_inc
+                    else f"Ready! Persisted {ohlcv_rows:,} daily bars across {cache_meta['total_symbols_in_db']} stocks ({mcap_count} with Market Cap)."
                 ),
             )
         except Exception as exc:

@@ -162,7 +162,7 @@ def run_backtest(params: dict[str, Any], data_store: MarketDataStore | None = No
 
     # Strategy 1 indicator params
     breakout_weeks = int(params.get("breakout_weeks", 52))
-    min_mcap = float(params.get("min_market_cap_cr", 500.0 if strategy == "mtf_sma9_high_cross" else 300.0))
+    min_mcap = float(params.get("min_market_cap_cr", DEFAULT_CONFIG["screener"]["min_market_cap_cr"]))
     apply_mcap = bool(params.get("apply_market_cap_filter", True))
     include_missing_mcap = bool(params.get("include_missing_mcap", False))
     d_fast = int(params.get("daily_sma_fast", 200))
@@ -175,7 +175,7 @@ def run_backtest(params: dict[str, Any], data_store: MarketDataStore | None = No
     w_high_p = int(params.get("weekly_sma_high_period", 9))
     m_high_p = int(params.get("monthly_sma_high_period", 9))
     max_close_price = float(params.get("max_close_price", 1000.0))
-    layer2_filter = str(params.get("layer2_filter", "none") or "none")
+    layer2_filter = str(params.get("layer2_filter", "inst_trend_obv") or "inst_trend_obv")
 
     if max_capital <= 0 or per_stock_capital <= 0:
         return {"ok": False, "error": "Max capital and per-stock allocation must be positive."}
@@ -430,6 +430,13 @@ def run_backtest(params: dict[str, Any], data_store: MarketDataStore | None = No
                 max_gain_pct = ((max(pos.peak_price, h) - pos.entry_price) / pos.entry_price * 100.0)
                 sd_sym = ds.symbols.get(pos.symbol)
                 data_note = get_trade_data_note(sd_sym.sanitized_events if sd_sym else [], pos.breakout_date, d_str)
+                entry_time_str = "15:30 IST" if entry_mode == "signal_close" else "09:15 IST"
+                if exit_execution != "intraday":
+                    exit_time_str = "15:30 IST"
+                elif (reason == "Take Profit" and o >= pos.tp_price) or (reason != "Take Profit" and pos.active_sl > 0 and o <= pos.active_sl):
+                    exit_time_str = "09:15 IST"
+                else:
+                    exit_time_str = "Intraday"
                 closed_trades.append({
                     "symbol": pos.symbol,
                     "status": "CLOSED",
@@ -437,8 +444,10 @@ def run_backtest(params: dict[str, Any], data_store: MarketDataStore | None = No
                     "prev_52w_high": round(pos.prev_52w_high, 2),
                     "breakout_pct": round(pos.breakout_pct, 2),
                     "entry_date": pos.entry_date,
+                    "entry_time": entry_time_str,
                     "entry_price": round(pos.entry_price, 2),
                     "exit_date": d_str,
+                    "exit_time": exit_time_str,
                     "exit_price": round(exit_px, 2),
                     "shares": pos.shares,
                     "invested": round(pos.invested, 2),
@@ -604,8 +613,10 @@ def run_backtest(params: dict[str, Any], data_store: MarketDataStore | None = No
             "prev_52w_high": round(pos.prev_52w_high, 2),
             "breakout_pct": round(pos.breakout_pct, 2),
             "entry_date": pos.entry_date,
+            "entry_time": "15:30 IST" if entry_mode == "signal_close" else "09:15 IST",
             "entry_price": round(pos.entry_price, 2),
             "exit_date": end_d_str,
+            "exit_time": "15:30 IST",
             "exit_price": round(mtm_px, 2),
             "shares": pos.shares,
             "invested": round(pos.invested, 2),

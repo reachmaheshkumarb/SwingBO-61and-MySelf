@@ -90,8 +90,11 @@ window._swingChartState = {};
 window.formatLayer2MetaHtml = function formatLayer2MetaHtml(layer2) {
   const s = layer2 && layer2.snapshot ? layer2.snapshot : null;
   if (!s) return "";
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  const okCol = isLight ? "#059669" : "#6ee7b7";
+  const failCol = isLight ? "#64748b" : "#94a3b8";
   const ok = (b, txt) =>
-    `<span style="color:${b ? "#6ee7b7" : "#94a3b8"};">${b ? "✓" : "✗"} ${txt}</span>`;
+    `<span style="color:${b ? okCol : failCol};">${b ? "✓" : "✗"} ${txt}</span>`;
   const distTxt = s.dist_52h_pct !== null && s.dist_52h_pct !== undefined ? `${s.dist_52h_pct >= 0 ? "+" : ""}${s.dist_52h_pct.toFixed(1)}%` : "-";
   const rvolTxt = s.rvol !== null && s.rvol !== undefined ? `${s.rvol.toFixed(1)}x` : "-";
   const g10Txt = s.max_green_rvol_10d !== null && s.max_green_rvol_10d !== undefined ? `${s.max_green_rvol_10d.toFixed(1)}x` : "-";
@@ -112,6 +115,7 @@ window.zoomSwingChart = function zoomSwingChart(elId, factor) {
   if (!gd || !st || !gd.layout || !gd.layout.xaxis) return;
 
   if (factor === 0) {
+    st.manualYZoom = false;
     Plotly.relayout(gd, {
       "xaxis.range": [...st.defaultRange],
       "yaxis.range": [...st.defaultYRange],
@@ -135,8 +139,57 @@ window.zoomSwingChart = function zoomSwingChart(elId, factor) {
   Plotly.relayout(gd, { "xaxis.range": [new0, new1] });
 };
 
+window.zoomSwingChartY = function zoomSwingChartY(elId, factor) {
+  const gd = document.getElementById(elId);
+  const st = window._swingChartState[elId];
+  if (!gd || !st || !gd.layout || !gd.layout.yaxis) return;
+
+  if (factor === 0) {
+    st.manualYZoom = false;
+    const xCur = gd.layout.xaxis?.range || st.defaultRange;
+    const i0 = Math.max(0, Math.floor(Number(xCur[0])));
+    const i1 = Math.min(st.nDates - 1, Math.ceil(Number(xCur[1])));
+    const d = st.data;
+    if (d && !Number.isNaN(i0) && !Number.isNaN(i1) && i0 <= i1) {
+      let lMin = Infinity;
+      let hMax = -Infinity;
+      for (let i = i0; i <= i1; i++) {
+        if (d.low[i] !== null && d.low[i] < lMin) lMin = d.low[i];
+        if (d.high[i] !== null && d.high[i] > hMax) hMax = d.high[i];
+      }
+      if (lMin < Infinity && hMax > -Infinity) {
+        Plotly.relayout(gd, { "yaxis.range": [lMin * 0.975, hMax * 1.025] });
+        return;
+      }
+    }
+    Plotly.relayout(gd, { "yaxis.range": [...st.defaultYRange] });
+    return;
+  }
+
+  const curY = gd.layout.yaxis.range || st.defaultYRange;
+  const y0 = Number(curY[0]);
+  const y1 = Number(curY[1]);
+  if (Number.isNaN(y0) || Number.isNaN(y1)) return;
+  const mid = (y0 + y1) / 2;
+  const half = Math.max(0.5, ((y1 - y0) / 2) * factor);
+  st.manualYZoom = true;
+  Plotly.relayout(gd, { "yaxis.range": [Math.max(0, mid - half), mid + half] });
+};
+
 window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) {
   const compact = !!opts.compact;
+  const isLight = document.documentElement.getAttribute("data-theme") === "light";
+  const paperBg = isLight ? "#ffffff" : "#0b0f17";
+  const plotBg = isLight ? "#ffffff" : "#0b0f17";
+  const textCol = isLight ? "#0f172a" : "#e6edf7";
+  const gridCol = isLight ? "#e2e8f0" : "#1b2436";
+  const sliderBg = isLight ? "#f1f5f9" : "#111827";
+  const sliderBorder = isLight ? "#cbd5e1" : "#263248";
+  const lblPos = isLight ? "#047857" : "#6ee7b7";
+  const lblNeg = isLight ? "#b91c1c" : "#fca5a5";
+  const lblWarn = isLight ? "#b45309" : "#fcd34d";
+  const lblInfo = isLight ? "#0e7490" : "#67e8f9";
+  const lblTsl = isLight ? "#c2410c" : "#fdba74";
   const fmt = (n) =>
     n === null || n === undefined || Number.isNaN(n)
       ? "-"
@@ -377,7 +430,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
       y: [ctx.entry_price],
       text: [`ENTRY ₹${fmt(ctx.entry_price)}`],
       textposition: "bottom center",
-      textfont: { color: "#6ee7b7", size: 11 },
+      textfont: { color: lblPos, size: 11 },
       marker: {
         symbol: "triangle-up",
         size: compact ? 10 : 13,
@@ -399,7 +452,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
       y: [ctx.exit_price],
       text: [`${ctx.exit_reason || "EXIT"} ₹${fmt(ctx.exit_price)}`],
       textposition: "top center",
-      textfont: { color: isWin ? "#6ee7b7" : "#fca5a5", size: 11 },
+      textfont: { color: isWin ? lblPos : lblNeg, size: 11 },
       marker: {
         symbol: "triangle-down",
         size: compact ? 10 : 13,
@@ -477,7 +530,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
         text: `Breakout ${ctx.breakout_date}`,
         showarrow: false,
         yanchor: "bottom",
-        font: { color: "#fcd34d", size: 11 },
+        font: { color: lblWarn, size: 11 },
         bgcolor: "rgba(245,158,11,0.18)",
         bordercolor: "#f59e0b",
       });
@@ -505,7 +558,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
         text: `Entry ₹${fmt(ctx.entry_price)}`,
         showarrow: false,
         xanchor: "left",
-        font: { color: "#6ee7b7", size: 10.5 },
+        font: { color: lblPos, size: 10.5 },
         bgcolor: "rgba(16,185,129,0.16)",
         bordercolor: "#10b981",
       });
@@ -528,7 +581,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
           text: `SL ₹${fmt(initialSl)}`,
           showarrow: false,
           xanchor: "left",
-          font: { color: "#fca5a5", size: 10.5 },
+          font: { color: lblNeg, size: 10.5 },
           bgcolor: "rgba(239,68,68,0.16)",
           bordercolor: "#ef4444",
         });
@@ -552,7 +605,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
           text: `Target ₹${fmt(tpPrice)}`,
           showarrow: false,
           xanchor: "left",
-          font: { color: "#67e8f9", size: 10.5 },
+          font: { color: lblInfo, size: 10.5 },
           bgcolor: "rgba(34,211,238,0.14)",
           bordercolor: "#22d3ee",
         });
@@ -569,7 +622,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
           text: `TSL ₹${fmt(lastTsl)}`,
           showarrow: false,
           xanchor: "left",
-          font: { color: "#fdba74", size: 10.5 },
+          font: { color: lblTsl, size: 10.5 },
           bgcolor: "rgba(251,146,60,0.16)",
           bordercolor: "#fb923c",
         });
@@ -600,32 +653,34 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
     nDates,
     defaultRange,
     defaultYRange: [yMinInit, yMaxInit],
+    data,
+    manualYZoom: false,
   };
 
   const layout = {
-    paper_bgcolor: "#0b0f17",
-    plot_bgcolor: "#0b0f17",
-    font: { color: "#e6edf7", size: compact ? 10 : 12 },
+    paper_bgcolor: paperBg,
+    plot_bgcolor: plotBg,
+    font: { color: textCol, size: compact ? 10 : 12 },
     margin: compact ? { l: 42, r: 10, t: 8, b: 22 } : { l: 55, r: 92, t: 38, b: 28 },
     dragmode: compact ? false : "pan",
     showlegend: !compact,
     xaxis: {
       type: "category",
-      gridcolor: "#1b2436",
+      gridcolor: gridCol,
       nticks: compact ? 6 : 12,
       range: [...defaultRange],
       rangeslider: {
         visible: !compact,
         thickness: 0.09,
-        bgcolor: "#111827",
-        bordercolor: "#263248",
+        bgcolor: sliderBg,
+        bordercolor: sliderBorder,
         borderwidth: 1,
       },
     },
     yaxis: {
       domain: compact ? [0.0, 1.0] : [0.22, 1.0],
-      gridcolor: "#1b2436",
-      fixedrange: true,
+      gridcolor: gridCol,
+      fixedrange: false,
       range: [yMinInit, yMaxInit],
     },
     legend: { orientation: "h", y: 1.06, x: 0, bgcolor: "rgba(0,0,0,0)" },
@@ -636,7 +691,7 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
   if (!compact) {
     layout.yaxis2 = {
       domain: [0.0, 0.17],
-      gridcolor: "#1b2436",
+      gridcolor: gridCol,
       showticklabels: false,
       fixedrange: true,
     };
@@ -654,6 +709,12 @@ window.renderSwingChart = function renderSwingChart(elId, data, ctx, opts = {}) 
     if (compact) return;
     gd.on("plotly_relayout", (ev) => {
       if (!ev) return;
+      const st = window._swingChartState[elId];
+      if (ev["yaxis.range"] || ev["yaxis.range[0]"] !== undefined || ev["yaxis.range[1]"] !== undefined) {
+        if (st) st.manualYZoom = true;
+        return;
+      }
+      if (st && st.manualYZoom) return;
       let r0 = null;
       let r1 = null;
       if (Array.isArray(ev["xaxis.range"])) {

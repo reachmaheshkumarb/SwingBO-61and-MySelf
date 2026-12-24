@@ -419,6 +419,244 @@ class MarketDataStore:
             )
             return self.get_summary()
 
+    def apply_incremental_delta(
+        self,
+        delta_df: pd.DataFrame,
+        cache_meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Ultra-fast in-memory update for incremental 1..N-day delta bars without re-reading
+        130MB+ ohlcv.parquet or recomputing untouched symbols. Falls back to reload() if
+        store is unloaded or contains brand-new symbols.
+        """
+        if delta_df is None or delta_df.empty:
+            with self._lock:
+                if cache_meta is not None:
+                    self.cache_meta = dict(cache_meta)
+            return self.get_summary()
+
+        t0 = time.perf_counter()
+        with self._lock:
+            if not self.loaded or self.mat_close is None:
+                return self.reload()
+
+            inc = delta_df.copy()
+            inc["symbol"] = inc["symbol"].astype(str).str.upper()
+            inc["date"] = pd.to_datetime(inc["date"]).dt.normalize()
+            inc_syms = set(inc["symbol"].unique())
+            if not inc_syms.issubset(self.sym_to_idx.keys()):
+                return self.reload()
+
+            inc_dates_np = inc["date"].to_numpy().astype("datetime64[D]")
+            inc["date_str"] = [str(d) for d in inc_dates_np]
+            new_dates = sorted(set(inc["date_str"].unique()) - set(self.all_dates))
+
+            if new_dates:
+                old_n = len(self.all_dates)
+                self.all_dates = sorted(set(self.all_dates) | set(new_dates))
+                self.date_to_gidx = {d: i for i, d in enumerate(self.all_dates)}
+                pad_n = len(self.all_dates) - old_n
+                n_syms = len(self.symbol_list)
+
+                def _pad_f32(m: np.ndarray | None, fill: float = np.nan) -> np.ndarray | None:
+                    if m is None:
+                        return None
+                    pad = np.full((n_syms, pad_n), fill, dtype=np.float32)
+                    return np.hstack([m, pad])
+
+                def _pad_bool(m: np.ndarray | None) -> np.ndarray | None:
+                    if m is None:
+                        return None
+                    pad = np.zeros((n_syms, pad_n), dtype=bool)
+                    return np.hstack([m, pad])
+
+                self.mat_open = _pad_f32(self.mat_open, np.nan)
+                self.mat_high = _pad_f32(self.mat_high, np.nan)
+                self.mat_low = _pad_f32(self.mat_low, np.nan)
+                self.mat_close = _pad_f32(self.mat_close, np.nan)
+                self.mat_vol = _pad_f32(self.mat_vol, 0.0)
+                self.mat_is_week_end = _pad_bool(self.mat_is_week_end)
+                self.mat_default_pass_no_mcap = _pad_bool(self.mat_default_pass_no_mcap)
+                self.mat_strat2_cross_only = _pad_bool(self.mat_strat2_cross_only)
+                self.mat_strat2_strength = _pad_f32(self.mat_strat2_strength, np.nan)
+                self.mat_breakout_pct = _pad_f32(self.mat_breakout_pct, np.nan)
+                self.mat_prev_52w_high = _pad_f32(self.mat_prev_52w_high, np.nan)
+                self.mat_l2_near_52h = _pad_bool(self.mat_l2_near_52h)
+                self.mat_l2_sma50_up = _pad_bool(self.mat_l2_sma50_up)
+                self.mat_l2_obv_rising = _pad_bool(self.mat_l2_obv_rising)
+                self.mat_l2_inst_vol_10d = _pad_bool(self.mat_l2_inst_vol_10d)
+                self.mat_l2_fvg_15d = _pad_bool(self.mat_l2_fvg_15d)
+
+            g_ts_idx = pd.DatetimeIndex(np.array(self.all_dates, dtype="datetime64[D]"))
+            g_w_codes, g_w_unique = pd.factorize(g_ts_idx.to_period("W-FRI"), sort=True)
+            g_w_strs = [p.end_time.strftime("%Y-%m-%d") for p in g_w_unique]
+            g_m_codes, g_m_unique = pd.factorize(g_ts_idx.to_period("M"), sort=True)
+            g_m_strs = [p.end_time.strftime("%Y-%m-%d") for p in g_m_unique]
+
+            for sym, grp in inc.groupby("symbol", sort=False):
+                sym_u = str(sym).upper()
+                sd = self.symbols.get(sym_u)
+                s_idx = self.sym_to_idx.get(sym_u)
+                if sd is None or s_idx is None:
+                    continue
+
+                # Merge existing in-memory OHLCV with delta rows, keeping delta on date overlaps
+                by_date: dict[str, tuple[float, float, float, float, float]] = {
+                    d_s: (
+                        float(sd.open[i]),
+                        float(sd.high[i]),
+                        float(sd.low[i]),
+                        float(sd.close[i]),
+                        float(sd.volume[i]),
+                    )
+                    for i, d_s in enumerate(sd.date_strs)
+                }
+                for _, r in grp.iterrows():
+                    by_date[str(r["date_str"])] = (
+                        float(r["open"]),
+                        float(r["high"]),
+                        float(r["low"]),
+                        float(r["close"]),
+                        float(r["volume"]),
+                    )
+
+                merged_dates = sorted(by_date.keys())
+                m_len = len(merged_dates)
+                op_arr = np.empty(m_len, dtype=np.float32)
+                hi_arr = np.empty(m_len, dtype=np.float32)
+                lo_arr = np.empty(m_len, dtype=np.float32)
+                cl_arr = np.empty(m_len, dtype=np.float32)
+                vo_arr = np.empty(m_len, dtype=np.float64)
+                for i, d_s in enumerate(merged_dates):
+                    o_v, h_v, l_v, c_v, v_v = by_date[d_s]
+                    op_arr[i] = o_v
+                    hi_arr[i] = h_v
+                    lo_arr[i] = l_v
+                    cl_arr[i] = c_v
+                    vo_arr[i] = v_v
+
+                op, hi, lo, cl, vo, san_events = sanitize_symbol_ohlcv(
+                    merged_dates, op_arr, hi_arr, lo_arr, cl_arr, vo_arr
+                )
+                g_indices = np.array([self.date_to_gidx[d_s] for d_s in merged_dates], dtype=np.int32)
+                dates_dt = np.array(merged_dates, dtype="datetime64[D]")
+
+                (
+                    week_codes,
+                    w_dates_str,
+                    w_open,
+                    w_high,
+                    w_low,
+                    w_close,
+                    w_vol,
+                    is_week_end,
+                    running_w_high,
+                ) = aggregate_period_bars_from_codes(g_w_codes[g_indices], g_w_strs, op, hi, lo, cl, vo)
+                (
+                    month_codes,
+                    m_dates_str,
+                    m_open,
+                    m_high,
+                    m_low,
+                    m_close,
+                    m_vol,
+                    is_month_end,
+                    running_m_high,
+                ) = aggregate_period_bars_from_codes(g_m_codes[g_indices], g_m_strs, op, hi, lo, cl, vo)
+
+                d_sma_200 = rolling_mean_1d(cl, 200)
+                d_sma_400 = rolling_mean_1d(cl, 400)
+                prev_52w_high = rolling_max_prev_1d(w_high, 52)[week_codes]
+                w_sma_200_live = compute_live_weekly_sma(cl, week_codes, w_close, 200)
+                w_sma_400_live = compute_live_weekly_sma(cl, week_codes, w_close, 400)
+
+                d_sma_h9, d_cross_9 = compute_daily_crossed_above_sma_high(cl, hi, 9)
+                w_sma_h9_live, w_cross_9 = compute_period_crossed_above_sma_high(
+                    cl, week_codes, w_close, w_high, running_w_high, 9
+                )
+                m_sma_h9_live, m_cross_9 = compute_period_crossed_above_sma_high(
+                    cl, month_codes, m_close, m_high, running_m_high, 9
+                )
+                l2 = compute_layer2_masks_1d(op, hi, lo, cl, vo)
+
+                self.symbols[sym_u] = SymbolData(
+                    symbol=sym_u,
+                    name=sd.name,
+                    sector=sd.sector,
+                    market_cap_cr=sd.market_cap_cr,
+                    dates_ns=dates_dt,
+                    date_strs=merged_dates,
+                    date_to_pos={d_s: i for i, d_s in enumerate(merged_dates)},
+                    open=op,
+                    high=hi,
+                    low=lo,
+                    close=cl,
+                    volume=vo,
+                    week_ids=week_codes.astype(np.int32),
+                    is_week_end=is_week_end,
+                    running_w_high=running_w_high,
+                    w_dates_str=w_dates_str,
+                    w_open=w_open,
+                    w_high=w_high,
+                    w_low=w_low,
+                    w_close=w_close,
+                    w_volume=w_vol,
+                    month_ids=month_codes.astype(np.int32),
+                    is_month_end=is_month_end,
+                    running_m_high=running_m_high,
+                    m_dates_str=m_dates_str,
+                    m_open=m_open,
+                    m_high=m_high,
+                    m_low=m_low,
+                    m_close=m_close,
+                    m_volume=m_vol,
+                    d_sma_200=d_sma_200,
+                    d_sma_400=d_sma_400,
+                    prev_52w_high=prev_52w_high,
+                    w_sma_200_live=w_sma_200_live,
+                    w_sma_400_live=w_sma_400_live,
+                    d_sma_high_9=d_sma_h9,
+                    w_sma_high_9_live=w_sma_h9_live,
+                    m_sma_high_9_live=m_sma_h9_live,
+                    sanitized_events=san_events,
+                    l2_near_52h=l2["near_52h"],
+                    l2_sma50_up=l2["sma50_up"],
+                    l2_obv_rising=l2["obv_rising"],
+                    l2_inst_vol_10d=l2["inst_vol_10d"],
+                    l2_fvg_15d=l2["fvg_15d"],
+                )
+
+                self.mat_open[s_idx, g_indices] = op
+                self.mat_high[s_idx, g_indices] = hi
+                self.mat_low[s_idx, g_indices] = lo
+                self.mat_close[s_idx, g_indices] = cl
+                self.mat_vol[s_idx, g_indices] = vo.astype(np.float32)
+                self.mat_is_week_end[s_idx, g_indices] = is_week_end
+                self.mat_prev_52w_high[s_idx, g_indices] = prev_52w_high
+                self.mat_default_pass_no_mcap[s_idx, g_indices] = (
+                    (cl > prev_52w_high)
+                    & (cl > d_sma_200)
+                    & (cl > d_sma_400)
+                    & (cl > w_sma_200_live)
+                    & (cl > w_sma_400_live)
+                )
+                self.mat_strat2_cross_only[s_idx, g_indices] = d_cross_9 & w_cross_9 & m_cross_9
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    bo_pct = np.where(prev_52w_high > 0, (cl - prev_52w_high) / prev_52w_high * 100.0, np.nan)
+                    s2_str = np.where(d_sma_h9 > 0, (cl - d_sma_h9) / d_sma_h9 * 100.0, np.nan)
+                self.mat_breakout_pct[s_idx, g_indices] = bo_pct.astype(np.float32)
+                self.mat_strat2_strength[s_idx, g_indices] = s2_str.astype(np.float32)
+                self.mat_l2_near_52h[s_idx, g_indices] = l2["near_52h"]
+                self.mat_l2_sma50_up[s_idx, g_indices] = l2["sma50_up"]
+                self.mat_l2_obv_rising[s_idx, g_indices] = l2["obv_rising"]
+                self.mat_l2_inst_vol_10d[s_idx, g_indices] = l2["inst_vol_10d"]
+                self.mat_l2_fvg_15d[s_idx, g_indices] = l2["fvg_15d"]
+
+            if cache_meta is not None:
+                self.cache_meta = dict(cache_meta)
+            self.load_time_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            return self.get_summary()
+
     def get_summary(self) -> dict[str, Any]:
         with self._lock:
             mcap_count = 0

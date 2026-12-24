@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,11 @@ from pydantic import BaseModel
 
 from app.backtester import run_backtest
 from app.config import DEFAULT_CONFIG, HOST, PORT, UNIVERSE_DEFS
+from app.dhan_live import dhan_engine
 from app.downloader import download_manager
+from app.intraday import evaluate_intraday_exit
+from app.paper_trader import paper_engine
+from app.pipeline import evaluate_pipeline
 from app.screener import run_screener
 from app.store import (
     compute_live_period_sma,
@@ -50,7 +55,9 @@ async def lifespan(_app: FastAPI):
         )
     else:
         logger.info("No local cache yet. Ready for bulk download.")
+    dhan_engine.start_background_job(lambda: paper_engine)
     yield
+    dhan_engine.stop_background_job()
 
 
 app = FastAPI(title="Swing BO 61 — NSE Screener & Backtester", lifespan=lifespan)
@@ -61,7 +68,7 @@ async def disable_app_asset_cache(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     if path != "/static/plotly.min.js" and (
-        path == "/" or path.startswith("/chart/") or path.startswith("/static/")
+        path in ("/", "/pipeline") or path.startswith("/chart/") or path.startswith("/static/")
     ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
@@ -84,13 +91,13 @@ class DownloadRequest(BaseModel):
 
 
 class ScreenerRequest(BaseModel):
-    universe: str = "NIFTY_500"
+    universe: str = "ALL_NSE"
     strategy: str = "weekly_bo_52w"
     scan_date: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     breakout_weeks: int = 52
-    min_market_cap_cr: float = 300.0
+    min_market_cap_cr: float = 500.0
     daily_sma_fast: int = 200
     daily_sma_slow: int = 400
     weekly_sma_fast: int = 200
@@ -101,38 +108,37 @@ class ScreenerRequest(BaseModel):
     weekly_sma_high_period: int = 9
     monthly_sma_high_period: int = 9
     max_close_price: float = 1000.0
-    layer2_filter: str = "none"
+    layer2_filter: str = "inst_trend_obv"
     apply_exits: bool = True
-    stop_loss_pct: float = 8.0
-    take_profit_pct: float = 500.0
+    stop_loss_pct: float = 16.0
+    take_profit_pct: float = 15000.0
     enable_trailing_sl: bool = True
     trailing_sl_pct: float = 10.0
-    trailing_activation_pct: float = 15.0
+    trailing_activation_pct: float = 12.0
     trail_reference: str = "high"
-    exit_execution: str = "close"
-    breakeven_trigger_pct: float = 10.0
-    max_open_positions: int = 0
-    layer2_filter: str = "none"
+    exit_execution: str = "intraday"
+    breakeven_trigger_pct: float = 0.0
+    max_open_positions: int = 25
     max_capital: float = 100000.0
     per_stock_capital: float = 10000.0
 
 
 class BacktestRequest(BaseModel):
-    universe: str = "NIFTY_500"
+    universe: str = "ALL_NSE"
     strategy: str = "weekly_bo_52w"
     start_date: str | None = None
     end_date: str | None = None
     max_capital: float = 100000.0
     per_stock_capital: float = 10000.0
-    sizing_mode: str = "fixed"
-    equity_pct_per_stock: float = 5.0
-    max_open_positions: int = 20
+    sizing_mode: str = "equity_pct"
+    equity_pct_per_stock: float = 2.0
+    max_open_positions: int = 25
     reinvest_profits: bool = True
-    stop_loss_pct: float = 8.0
-    take_profit_pct: float = 25.0
+    stop_loss_pct: float = 16.0
+    take_profit_pct: float = 15000.0
     enable_trailing_sl: bool = True
     trailing_sl_pct: float = 10.0
-    trailing_activation_pct: float = 0.0
+    trailing_activation_pct: float = 12.0
     trail_reference: str = "high"
     breakeven_trigger_pct: float = 0.0
     signal_timing: str = "week_end"
@@ -145,7 +151,7 @@ class BacktestRequest(BaseModel):
     slippage_pct: float = 0.0
     rank_by: str = "breakout_pct"
     breakout_weeks: int = 52
-    min_market_cap_cr: float = 300.0
+    min_market_cap_cr: float = 500.0
     daily_sma_fast: int = 200
     daily_sma_slow: int = 400
     weekly_sma_fast: int = 200
@@ -154,7 +160,7 @@ class BacktestRequest(BaseModel):
     weekly_sma_high_period: int = 9
     monthly_sma_high_period: int = 9
     max_close_price: float = 1000.0
-    layer2_filter: str = "none"
+    layer2_filter: str = "inst_trend_obv"
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -165,6 +171,38 @@ def index_page() -> HTMLResponse:
 @app.get("/chart/{symbol}", response_class=HTMLResponse)
 def maximized_chart_page(symbol: str) -> HTMLResponse:
     return HTMLResponse((STATIC_DIR / "chart.html").read_text(encoding="utf-8"))
+
+
+@app.get("/pipeline", response_class=HTMLResponse)
+def pipeline_page() -> HTMLResponse:
+    return HTMLResponse((STATIC_DIR / "pipeline.html").read_text(encoding="utf-8"))
+
+
+class PipelineEvaluateRequest(BaseModel):
+    universe: str = "ALL_NSE"
+    as_of_date: str | None = None
+    strategy: str = "weekly_bo_52w"
+    preset: str = "opt2_dyn5_comp"
+    layer2_filter: str = "inst_trend_obv"
+    sector_filter: str = "ALL"
+    rank_by: str = "breakout_pct"
+    include_missing_mcap: bool = False
+    require_week_end: bool = False
+
+
+@app.post("/api/pipeline/evaluate")
+def api_pipeline_evaluate(req: PipelineEvaluateRequest) -> dict[str, Any]:
+    return evaluate_pipeline(
+        universe_key=req.universe,
+        as_of_date=req.as_of_date,
+        strategy=req.strategy,
+        preset=req.preset,
+        layer2_filter=req.layer2_filter,
+        sector_filter=req.sector_filter,
+        rank_by=req.rank_by,
+        include_missing_mcap=req.include_missing_mcap,
+        require_week_end=req.require_week_end,
+    )
 
 
 @app.get("/api/status")
@@ -252,9 +290,213 @@ def api_screen(req: ScreenerRequest) -> dict[str, Any]:
     )
 
 
+class ScreenerIntradayItem(BaseModel):
+    symbol: str
+    date: str
+    exit_date: str
+    entry_price: float | None = None
+    initial_sl: float | None = None
+    tp_price: float | None = None
+    sl_trail: list[list[Any]] | None = None
+    exit_reason: str | None = None
+
+
+class ScreenerIntradayEvalRequest(BaseModel):
+    items: list[ScreenerIntradayItem] = []
+
+
+@app.post("/api/screener/evaluate-intraday-exits")
+def api_screener_evaluate_intraday_exits(req: ScreenerIntradayEvalRequest) -> dict[str, Any]:
+    if not req.items:
+        return {"ok": True, "updates": [], "verified": 0}
+
+    def _eval_one(item: ScreenerIntradayItem) -> dict[str, Any]:
+        sym = item.symbol.strip().upper()
+        sd = store.symbols.get(sym)
+        d_open = d_low = d_high = None
+        if sd is not None and item.exit_date in sd.date_to_pos:
+            p = sd.date_to_pos[item.exit_date]
+            d_open = float(sd.open[p])
+            d_high = float(sd.high[p])
+            d_low = float(sd.low[p])
+        active_sl = float(item.sl_trail[-1][1]) if (item.sl_trail and len(item.sl_trail[-1]) >= 2) else float(item.initial_sl or 0.0)
+        res = evaluate_intraday_exit(
+            symbol=sym,
+            exit_date=item.exit_date,
+            active_sl=active_sl,
+            tp_price=item.tp_price,
+            daily_open=d_open,
+            daily_low=d_low,
+            daily_high=d_high,
+            reason_hint=item.exit_reason or "Stop Loss",
+        )
+        return {"symbol": sym, "date": item.date, **res}
+
+    max_w = min(8, len(req.items))
+    with ThreadPoolExecutor(max_workers=max_w) as pool:
+        updates = list(pool.map(_eval_one, req.items))
+    verified = sum(1 for u in updates if u.get("verified"))
+    return {"ok": True, "updates": updates, "evaluated": len(updates), "verified": verified}
+
+
 @app.post("/api/backtest")
 def api_backtest(req: BacktestRequest) -> dict[str, Any]:
     return run_backtest(req.model_dump())
+
+
+# ---------------- PAPER TRADING & REPLAY API ----------------
+class PaperResetRequest(BaseModel):
+    mode: str = "live"  # "live" or "replay"
+    start_date: str | None = None
+    end_date: str | None = None
+    scan_initial_day: bool = True
+    config: dict[str, Any] | None = None
+
+
+class PaperConfigRequest(BaseModel):
+    config: dict[str, Any]
+
+
+class PaperStepRequest(BaseModel):
+    steps: int = 1
+    to_date: str | None = None
+
+
+class PaperManualOrderRequest(BaseModel):
+    symbol: str
+    signal_date: str | None = None
+    entry_action: str = "queue"  # "queue" | "simulate_from_signal" | "replay_from_signal"
+    prev_52w_high: float = 0.0
+    breakout_pct: float = 0.0
+    auto_trade_in_replay: bool = False
+    config: dict[str, Any] | None = None
+
+
+@app.get("/api/paper/state")
+def api_paper_state() -> dict[str, Any]:
+    return paper_engine.get_state()
+
+
+@app.post("/api/paper/config")
+def api_paper_config(req: PaperConfigRequest) -> dict[str, Any]:
+    paper_engine.update_config(req.config)
+    return paper_engine.get_state()
+
+
+@app.post("/api/paper/reset")
+def api_paper_reset(req: PaperResetRequest) -> dict[str, Any]:
+    return paper_engine.reset(
+        mode=req.mode,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        config_updates=req.config,
+        scan_initial_day=req.scan_initial_day,
+    )
+
+
+@app.post("/api/paper/step")
+def api_paper_step(req: PaperStepRequest) -> dict[str, Any]:
+    return paper_engine.step(steps=req.steps, to_date=req.to_date)
+
+
+@app.post("/api/paper/sync")
+def api_paper_sync() -> dict[str, Any]:
+    return paper_engine.sync_live()
+
+
+@app.get("/api/paper/preview-order/{symbol}")
+def api_paper_preview_order(symbol: str, signal_date: str | None = None) -> dict[str, Any]:
+    return paper_engine.preview_manual_order(symbol=symbol, signal_date=signal_date)
+
+
+@app.post("/api/paper/order/manual")
+def api_paper_manual_order(req: PaperManualOrderRequest) -> dict[str, Any]:
+    return paper_engine.place_manual_order(
+        symbol=req.symbol,
+        signal_date=req.signal_date,
+        entry_action=req.entry_action,
+        prev_52w_high=req.prev_52w_high,
+        breakout_pct=req.breakout_pct,
+        auto_trade_in_replay=req.auto_trade_in_replay,
+        config_updates=req.config,
+    )
+
+
+@app.post("/api/paper/order/{order_id}/cancel")
+def api_paper_cancel_order(order_id: str) -> dict[str, Any]:
+    return paper_engine.cancel_order(order_id=order_id)
+
+
+@app.post("/api/paper/position/{symbol}/close")
+def api_paper_close_position(symbol: str) -> dict[str, Any]:
+    return paper_engine.close_position_manual(symbol=symbol)
+
+
+class PaperIntradayEvalRequest(BaseModel):
+    trade_ids: list[str] | None = None
+    force: bool = False
+
+
+@app.post("/api/paper/gtt/push")
+def api_paper_gtt_push() -> dict[str, Any]:
+    return paper_engine.push_all_active_gtts()
+
+
+@app.post("/api/paper/evaluate-intraday-exits")
+def api_paper_evaluate_intraday_exits(req: PaperIntradayEvalRequest | None = None) -> dict[str, Any]:
+    r = req or PaperIntradayEvalRequest()
+    return paper_engine.evaluate_intraday_exits(trade_ids=r.trade_ids, force=r.force)
+
+
+# ---------------- DHAN PRODUCTION & LIVE TRACKER API ----------------
+class DhanConfigRequest(BaseModel):
+    config: dict[str, Any]
+
+
+class DhanLockStrategyRequest(BaseModel):
+    strategy_config: dict[str, Any] | None = None
+
+
+@app.get("/api/dhan/state")
+def api_dhan_state() -> dict[str, Any]:
+    return dhan_engine.get_state(paper_state=paper_engine.get_state())
+
+
+@app.post("/api/dhan/config")
+def api_dhan_config(req: DhanConfigRequest) -> dict[str, Any]:
+    dhan_engine.update_config(req.config)
+    return dhan_engine.get_state(paper_state=paper_engine.get_state())
+
+
+@app.post("/api/dhan/strategy/lock")
+def api_dhan_lock_strategy(req: DhanLockStrategyRequest | None = None) -> dict[str, Any]:
+    cfg = (req.strategy_config if req and req.strategy_config else None) or paper_engine.get_state().get("config", {})
+    dhan_engine.set_production_strategy(cfg)
+    return dhan_engine.get_state(paper_state=paper_engine.get_state())
+
+
+@app.post("/api/dhan/scrip-master/refresh")
+def api_dhan_scrip_refresh() -> dict[str, Any]:
+    res = dhan_engine.refresh_scrip_master()
+    st = dhan_engine.get_state(paper_state=paper_engine.get_state())
+    st["scrip_refresh"] = res
+    return st
+
+
+@app.post("/api/dhan/poll")
+def api_dhan_poll() -> dict[str, Any]:
+    return dhan_engine.poll_live_status(paper_engine_obj=paper_engine)
+
+
+@app.post("/api/dhan/sync-paper")
+def api_dhan_sync_paper() -> dict[str, Any]:
+    return dhan_engine.sync_paper_positions_now(paper_engine_obj=paper_engine)
+
+
+@app.post("/api/dhan/kill-switch")
+def api_dhan_kill_switch() -> dict[str, Any]:
+    dhan_engine.kill_switch()
+    return dhan_engine.get_state(paper_state=paper_engine.get_state())
 
 
 def _clean_float_list(arr: np.ndarray, start: int, end: int) -> list[float | None]:

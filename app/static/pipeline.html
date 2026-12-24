@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stage Funnel Pipeline — Swing BO 61</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261223a" />
+  <link rel="stylesheet" href="/static/pipeline.css?v=20261223a" />
+  <script src="/static/plotly.min.js"></script>
+  <script src="/static/chart_renderer.js?v=20261223a"></script>
+</head>
+<body>
+  <header class="pipe-topbar">
+    <div class="brand">
+      <div class="brand-logo">61</div>
+      <div>
+        <h1>Swing BO 61 · Stage Funnel Terminal</h1>
+        <div class="brand-sub">Datewise Local Cache · Stage 0 (Sectors) → Stage 1 (Strategy) → Stage 2 (Option Filter &amp; Exclusions) → Stage 3 (Institutional L2)</div>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="status-pill" id="pipeStatusPill">
+        <span class="status-dot ok" id="pipeDot"></span>
+        <span id="pipeStatusText">Reading local cache...</span>
+      </div>
+      <button class="btn btn-sm btn-cyan" id="btnPipeFlashSync" title="Download ONLY delta days since last loaded date (persistent)">
+        ⚡ Flash Sync (Delta)
+      </button>
+      <button class="btn btn-sm btn-theme" id="btnPipeTheme" title="Switch Dark / Light mode">
+        ☀️ Light Mode
+      </button>
+      <a href="/" class="btn btn-sm btn-primary">← Screener / Paper Trading</a>
+    </div>
+  </header>
+
+  <main class="pipe-wrap">
+    <!-- Flash Sync Progress Banner -->
+    <div class="progress-banner hidden" id="pipeSyncBanner">
+      <div class="progress-header">
+        <div>
+          <strong id="pipeSyncPhase">Flash Syncing...</strong>
+          <span id="pipeSyncMsg" style="margin-left:8px; color:var(--text-muted);"></span>
+        </div>
+        <span id="pipeSyncPct">0%</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="pipeSyncFill" style="width:0%;"></div>
+      </div>
+    </div>
+
+    <!-- Top Strip: 5 Summary Cards -->
+    <section class="pipe-summary-strip" id="pipeSummaryStrip">
+      <div class="pipe-stat-card s0">
+        <div class="pipe-stat-head"><span>Stage 0 · Market Pulse</span><span id="kpiDateBadge">--</span></div>
+        <div class="pipe-stat-val"><span id="kpiS0Total">0</span><span style="font-size:12px;" id="kpiAdvDec"></span></div>
+        <div class="pipe-stat-sub" id="kpiLeadLag">Lead: -- | Lag: --</div>
+      </div>
+      <div class="pipe-stat-card s1">
+        <div class="pipe-stat-head"><span>Stage 1 · Strategy Pass</span><span id="kpiS1Tag">Strategy 2</span></div>
+        <div class="pipe-stat-val" style="color:var(--cyan);" id="kpiS1Count">0</div>
+        <div class="pipe-stat-sub" id="kpiS1Sub">Technical breakout signals on selected date</div>
+      </div>
+      <div class="pipe-stat-card s2">
+        <div class="pipe-stat-head"><span>Stage 2 · Option Passed</span><span id="kpiS2Tag">Option #2</span></div>
+        <div class="pipe-stat-val pos" id="kpiS2PassCount">0</div>
+        <div class="pipe-stat-sub" id="kpiS2Sub">Eligible within Option rules &amp; MP cap</div>
+      </div>
+      <div class="pipe-stat-card s2out">
+        <div class="pipe-stat-head"><span>Stage 2 · Filtered Out</span><span>Excluded</span></div>
+        <div class="pipe-stat-val" style="color:var(--amber);" id="kpiS2OutCount">0</div>
+        <div class="pipe-stat-sub">Filtered by MCap / Price / MP Cap / Slot Alloc</div>
+      </div>
+      <div class="pipe-stat-card s3">
+        <div class="pipe-stat-head"><span>Stage 3 · Layer 2 Finalists</span><span id="kpiS3Tag">Inst. L2</span></div>
+        <div class="pipe-stat-val" style="color:var(--green);" id="kpiS3Count">0</div>
+        <div class="pipe-stat-sub" id="kpiS3Sub">Institutional confirmation finalists</div>
+      </div>
+    </section>
+
+    <!-- Controls Bar -->
+    <section class="pipe-controls-bar">
+      <div class="pipe-ctl">
+        <label>Universe</label>
+        <select id="pipeUniverse"></select>
+      </div>
+
+      <div class="pipe-ctl">
+        <label>As-of Date (Local Cache)</label>
+        <div class="pipe-date-group">
+          <button type="button" class="btn btn-sm" id="btnPipePrevDate" title="Previous trading day">◀</button>
+          <input type="date" id="pipeDate" />
+          <button type="button" class="btn btn-sm" id="btnPipeNextDate" title="Next trading day">▶</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btnPipeLatestDate">Latest</button>
+        </div>
+      </div>
+
+      <div class="pipe-ctl">
+        <label>Stage 1 · Strategy Filter</label>
+        <select id="pipeStrategy">
+          <option value="weekly_bo_52w" selected>Strategy 1: 52W Weekly Breakout (200/400 SMA)</option>
+          <option value="mtf_sma9_high_cross">Strategy 2: MTF 9-SMA(High) Crossover (D/W/M)</option>
+        </select>
+      </div>
+
+      <div class="pipe-ctl">
+        <label>Stage 2 · Option Filter</label>
+        <select id="pipePreset">
+          <option value="opt1_fixed_1y">Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, MP 30)</option>
+          <option value="opt2_dyn5_comp" selected>Option #2: Dynamic 2% (SL 16%, TSL 10%@12%, MP 25)</option>
+          <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% (SL 16%, TSL 10%@12%, MP 30)</option>
+          <option value="opt_cons_1y">Conservative 1Y (SL 8%, TSL 10%@15%, BE 10%, MP 30)</option>
+        </select>
+      </div>
+
+      <div class="pipe-ctl">
+        <label>Stage 3 · Layer 2 Institutional</label>
+        <select id="pipeLayer2">
+          <option value="none">Off (Show All Stage 2 Passed)</option>
+          <option value="near_52h_15">Near 52W High (-15%)</option>
+          <option value="inst_obv">Inst. Leadership + OBV↑</option>
+          <option value="inst_trend_obv" selected>Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
+          <option value="inst_vol_10d">Inst. High Hit Rate (+10D 1.5x Vol)</option>
+          <option value="inst_fvg_15d">Inst. Imbalance (52W + Bullish FVG)</option>
+        </select>
+      </div>
+
+      <div class="pipe-ctl">
+        <label>Search Symbol</label>
+        <input type="text" id="pipeSearch" placeholder="Filter symbol..." style="width:140px;" />
+      </div>
+
+      <div class="pipe-ctl">
+        <label>&nbsp;</label>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-sm btn-screener" id="btnPipeRun">⚡ Evaluate Stages</button>
+          <button type="button" class="btn btn-sm btn-amber" id="btnPipeResetDefaults" title="Reset Universe, Strategy, Setting Option & Layer 2 to defaults">↺ Reset Defaults</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5-Column Terminal View -->
+    <section class="pipe-terminal-grid">
+      <!-- STAGE 0: SECTORS (LEFTMOST) -->
+      <div class="pipe-col">
+        <div class="pipe-col-head">
+          <span class="pipe-col-title">
+            <span class="section-pill" style="background:#475569;">S0</span>
+            <span>Sectors (<span id="s0SecCount">0</span>)</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btnPipeResetSector" title="Show all sectors">All</button>
+        </div>
+        <div class="pipe-col-body" id="s0SectorList"></div>
+      </div>
+
+      <!-- CENTER VISUAL TRAJECTORY & WATERFALL -->
+      <div class="pipe-col">
+        <div class="pipe-col-head">
+          <span class="pipe-col-title">
+            <span class="section-pill" style="background:linear-gradient(135deg,#0891b2,#7c3aed);">FLOW</span>
+            <span>Sector Origin → Stage Trajectory</span>
+          </span>
+          <span style="font-size:10.5px; color:var(--text-muted);" id="flowHeaderMeta">Anchored to Stage 0 Sectors</span>
+        </div>
+        <div class="pipe-canvas-wrap">
+          <canvas id="pipeTrajectoryCanvas"></canvas>
+          <div class="pipe-canvas-tip hidden" id="pipeCanvasTip"></div>
+        </div>
+        <div class="pipe-canvas-legend">
+          <span>Left origin = Stock's Stage 0 Sector · Curves flow to Stage 1+</span>
+          <span id="pipeEvalSpeed">-- ms</span>
+        </div>
+      </div>
+
+      <!-- STAGE 1: STRATEGY FILTER PASSED -->
+      <div class="pipe-col">
+        <div class="pipe-col-head">
+          <span class="pipe-col-title">
+            <span class="section-pill pill-screener">STAGE 1</span>
+            <span>Strategy Pass (<span id="s1BadgeCnt">0</span>)</span>
+          </span>
+          <span style="font-size:10.5px; color:var(--text-muted);" id="s1StratLbl">MTF 9-SMA</span>
+        </div>
+        <div class="pipe-col-body" id="s1TilesWrap"></div>
+      </div>
+
+      <!-- STAGE 2: OPTION FILTER (PASSED + FILTERED OUT LIST) -->
+      <div class="pipe-col">
+        <div class="pipe-col-head">
+          <span class="pipe-col-title">
+            <span class="section-pill pill-backtest">STAGE 2</span>
+            <span>Option Filter</span>
+          </span>
+          <div class="stage-mode-pills">
+            <button type="button" class="btn btn-sm btn-primary" id="btnS2ModeBoth">Both</button>
+            <button type="button" class="btn btn-sm" id="btnS2ModePass">Pass</button>
+            <button type="button" class="btn btn-sm" id="btnS2ModeOut">Filtered Out</button>
+          </div>
+        </div>
+        <div class="pipe-col-body" id="s2TilesWrap"></div>
+      </div>
+
+      <!-- STAGE 3: LAYER 2 INSTITUTIONAL FINALISTS -->
+      <div class="pipe-col">
+        <div class="pipe-col-head">
+          <span class="pipe-col-title">
+            <span class="section-pill pill-paper">STAGE 3</span>
+            <span>Institutional (<span id="s3BadgeCnt">0</span>)</span>
+          </span>
+          <label style="font-size:10.5px; display:inline-flex; gap:4px; align-items:center; color:var(--text-muted); cursor:pointer;">
+            <input type="checkbox" id="chkS3ShowOut" /> Show L2 Out
+          </label>
+        </div>
+        <div class="pipe-col-body" id="s3CardsWrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Interactive Chart Modal -->
+  <div class="modal-backdrop hidden" id="chartModal">
+    <div class="modal-box" id="chartModalBox">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span id="modalTitleText">SYMBOL</span>
+          <span class="badge badge-open" id="modalBreakoutBadge">Signal: --</span>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-sm btn-primary" id="btnTfDaily">Daily</button>
+          <button class="btn btn-sm" id="btnTfWeekly">Weekly</button>
+          <button class="btn btn-sm" id="btnTfMonthly">Monthly</button>
+          <button class="btn btn-sm" id="btnZoomIn">X+</button>
+          <button class="btn btn-sm" id="btnZoomOut">X−</button>
+          <button class="btn btn-sm" id="btnZoomYIn">Y+</button>
+          <button class="btn btn-sm" id="btnZoomYOut">Y−</button>
+          <button class="btn btn-sm" id="btnZoomYReset">⇕ Fit Y</button>
+          <button class="btn btn-sm" id="btnZoomReset">↺ Center</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btnModalMaximize">⛶ Maximize</button>
+          <a id="modalMaxLink" href="#" target="_blank" class="btn btn-sm">↗ New Tab</a>
+          <button class="btn btn-sm btn-danger" id="btnCloseModal">✕ Close</button>
+        </div>
+      </div>
+      <div class="modal-meta" id="modalMetaBar"></div>
+      <div class="modal-chart-area">
+        <div id="popupChartDiv" style="width:100%; height:100%;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/pipeline.js?v=20261223a"></script>
+</body>
+</html>

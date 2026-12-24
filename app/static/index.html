@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Swing BO 61 — NSE Screener & Backtester</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261218h" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261220b" />
   <script src="/static/plotly.min.js"></script>
-  <script src="/static/chart_renderer.js?v=20261218h"></script>
+  <script src="/static/chart_renderer.js?v=20261220b"></script>
 </head>
 <body>
   <header class="topbar">
@@ -24,9 +24,14 @@
         <span id="storeStatusText">Checking local cache...</span>
       </div>
 
+      <button type="button" class="status-pill prod-pill" id="prodStrategyPill" title="Active Strategy in Production & Live Tracker Job Status — click to open Live Dhan Tab">
+        <span class="status-dot" id="prodDot"></span>
+        <span id="prodPillText">PROD: DRY_RUN · Strat 1</span>
+      </button>
+
       <select id="globalStrategy" title="Select Trading Strategy" style="border-color: var(--accent);">
-        <option value="weekly_bo_52w">Strategy 1: 52W Weekly Breakout (200/400 SMA)</option>
-        <option value="mtf_sma9_high_cross" selected>Strategy 2: MTF 9-SMA(High) Crossover (D/W/M)</option>
+        <option value="weekly_bo_52w" selected>Strategy 1: 52W Weekly Breakout (200/400 SMA)</option>
+        <option value="mtf_sma9_high_cross">Strategy 2: MTF 9-SMA(High) Crossover (D/W/M)</option>
       </select>
 
       <select id="globalUniverse" title="Stock Universe"></select>
@@ -38,11 +43,20 @@
         <option value="25">Max History</option>
       </select>
 
+      <button type="button" class="btn btn-amber" id="btnGlobalResetDefaults" title="Reset Strategy (Strat 1), Universe (All NSE), Setting Option (#2), Layer 2 (Inst. Trend+OBV) & sync Screener, Backtester, and Paper Trading to defaults">
+        ↺ Reset Defaults
+      </button>
       <button class="btn btn-success" id="btnDownloadFull" title="Download all OHLCV + Market Cap for selected universe and persist locally">
         ⬇ Download All Data
       </button>
-      <button class="btn" id="btnDownloadQuick" title="Refresh last 30 days for selected universe">
-        ↻ Quick Refresh
+      <button class="btn btn-cyan" id="btnDownloadQuick" title="Flash Sync: pull ONLY missing days since last loaded date (persistent)">
+        ⚡ Flash Sync
+      </button>
+      <a href="/pipeline" class="btn btn-backtest" title="Open dedicated Stage 0 → Stage 1 → Stage 2 → Stage 3 Visual Filter Terminal">
+        🌊 Stage Funnel
+      </a>
+      <button class="btn btn-theme" id="btnThemeToggle" title="Switch between Dark and Light mode">
+        ☀️ Light Mode
       </button>
     </div>
   </header>
@@ -67,26 +81,33 @@
 
     <!-- Navigation Tabs -->
     <div class="tabs">
-      <button class="tab-btn active" data-tab="screenerTab">🔍 Stock Screener (Filter)</button>
-      <button class="tab-btn" data-tab="backtestTab">⚡ Portfolio Backtester</button>
-      <button class="tab-btn" data-tab="dataTab">💾 Local Data &amp; Universes</button>
+      <button class="tab-btn tab-screener active" data-tab="screenerTab">🔍 Stock Screener (Find Signals)</button>
+      <button class="tab-btn tab-backtest" data-tab="backtestTab">⚡ Portfolio Backtester</button>
+      <button class="tab-btn tab-paper" data-tab="paperTab">🚀 Start Trading (Paper &amp; GTT) <span class="tab-count hidden" id="paperTabBadge">0</span></button>
+      <button class="tab-btn tab-dhan" data-tab="dhanProdTab">⚡ Live Dhan (Prod) <span class="tab-count hidden" id="dhanTabBadge">0</span></button>
+      <button class="tab-btn tab-data" data-tab="dataTab">💾 Local Data &amp; Universes</button>
     </div>
 
     <!-- TAB 1: SCREENER -->
     <section id="screenerTab">
-      <div class="card">
+      <div class="card card-screener">
         <div class="card-title">
-          <span id="screenerCardTitle">Cash Segment Filter Conditions (Strategy 2 — All Must Pass)</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <select id="scrPreset" title="Active Exit / Risk Option applied to Screener & Backtest">
-              <option value="opt1_fixed_1y" selected>Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, High, MP 30)</option>
-              <option value="opt2_dyn5_comp">Option #2: Dynamic 5% Equity (SL 16%, TSL 10%@12%, High, MP 25)</option>
-              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, Close, MP 30)</option>
-              <option value="opt_cons_1y">Option: Conservative 1Y (SL 8%, TSL 10%@15%, BE 10%, MP 30)</option>
+            <span class="section-pill pill-screener">SCREENER</span>
+            <span id="screenerCardTitle">Cash Segment Filter Conditions (Strategy 1: 52W Weekly Breakout — All Must Pass)</span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label for="scrPreset" style="font-size:12px; color:var(--text-muted); font-weight:600;">Setting option</label>
+            <select id="scrPreset" title="Setting option applied to Screener & Backtest">
+              <option value="opt1_fixed_1y">Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, TP 15000%, Intraday, MP 30)</option>
+              <option value="opt2_dyn5_comp" selected>Option #2: Dynamic 2% Equity (SL 16%, TSL 10%@12%, TP 15000%, Intraday, MP 25, Inst+OBV)</option>
+              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, TP 15000%, Intraday, MP 30)</option>
+              <option value="opt_cons_1y">Option: Conservative 1Y (SL 8%, TSL 10%@15%, TP 15000%, Intraday, BE 10%, MP 30)</option>
               <option value="default">Option: Strategy Default</option>
             </select>
-            <span class="status-pill" id="scrActiveOptionPill" style="padding:3px 10px; font-size:11.5px;">Option #1 (Fixed ₹10k)</span>
+            <span class="status-pill" id="scrActiveOptionPill" style="padding:3px 10px; font-size:11.5px;">Option #2 (Dynamic 2% + Inst Trend OBV)</span>
             <span class="speed-badge hidden" id="screenerSpeedBadge"></span>
+            <button type="button" class="btn btn-sm btn-trade-cta" id="btnJumpToTrading" title="Open Paper Trading & GTT Dashboard">🚀 Start Trading</button>
             <button type="button" class="btn btn-sm" id="btnToggleScreenerCard" title="Collapse or expand filter box">▲ Hide Filters</button>
           </div>
         </div>
@@ -96,7 +117,7 @@
         <!-- Strategy 1 Condition Chips -->
         <div class="conditions-strip" id="chipsStrat1">
           <span class="cond-chip">Weekly Close &gt; 1w ago Max(52, Weekly High)</span>
-          <span class="cond-chip">Market Cap &ge; ₹300 Cr</span>
+          <span class="cond-chip">Market Cap &ge; ₹500 Cr</span>
           <span class="cond-chip">Daily Close &gt; Daily SMA(200)</span>
           <span class="cond-chip">Daily Close &gt; Daily SMA(400)</span>
           <span class="cond-chip">Weekly Close &gt; Weekly SMA(200)</span>
@@ -140,7 +161,7 @@
           </div>
           <div class="field s1-param">
             <label>Min Market Cap (₹ Cr)</label>
-            <input type="number" id="scrMinMcap" value="300" min="0" step="50" />
+            <input type="number" id="scrMinMcap" value="500" min="0" step="50" />
           </div>
           <div class="field s1-param">
             <label>Daily Fast SMA</label>
@@ -192,10 +213,10 @@
           <div class="field">
             <label title="Optional Layer 2 institutional buyer filter applied AFTER Layer 1 conditions">Layer 2: Institutional Filter</label>
             <select id="scrLayer2">
-              <option value="none" selected>Off (Layer 1 Only)</option>
+              <option value="none">Off (Layer 1 Only)</option>
               <option value="near_52h_15">Near 52W High (-15%)</option>
               <option value="inst_obv">Inst. Leadership + OBV↑</option>
-              <option value="inst_trend_obv">Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
+              <option value="inst_trend_obv" selected>Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
               <option value="inst_vol_10d">Inst. High Hit Rate (+10D 1.5x Vol)</option>
               <option value="inst_fvg_15d">Inst. Imbalance (52W + Bullish FVG)</option>
             </select>
@@ -211,7 +232,7 @@
             <label>&nbsp;</label>
             <label class="checkbox-row" title="When scanning a date range, enforce the active preset's Max Concurrent Stocks limit">
               <input type="checkbox" id="scrCapMaxOpen" checked />
-              Cap Open ≤ MP (<span id="scrMaxOpenVal">30</span>)
+              Cap Open ≤ MP (<span id="scrMaxOpenVal">25</span>)
             </label>
           </div>
           <div class="field">
@@ -223,7 +244,7 @@
           </div>
           <div class="field">
             <label>&nbsp;</label>
-            <button class="btn btn-primary" id="btnRunScreener">▶ Run Screener</button>
+            <button class="btn btn-screener" id="btnRunScreener">▶ Run Screener</button>
           </div>
         </div>
         </div>
@@ -251,6 +272,7 @@
               <option value="Stop Loss">Stop Loss</option>
             </select>
             <input type="text" id="scrSearch" placeholder="Search symbol / company..." style="width:200px;" />
+            <button type="button" class="btn btn-sm btn-amber" id="btnScrVerifyExits" title="Evaluate recent closed intraday exits using 1m/5m candles for exact clock time & SL/TP order">⏱ Verify Real Exits (1m/5m)</button>
             <button class="btn btn-sm" id="btnExportScreenerCsv">⬇ Export CSV</button>
           </div>
         </div>
@@ -266,19 +288,23 @@
 
     <!-- TAB 2: BACKTESTER -->
     <section id="backtestTab" class="hidden">
-      <div class="card">
+      <div class="card card-backtest">
         <div class="card-title">
-          <span id="btConfigTitle">Backtest Configuration — Strategy 1: 52W Weekly Breakout</span>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <select id="btPreset" title="Quickly load a saved risk/sizing preset">
-              <option value="opt1_fixed_1y" selected>Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, High, MP 30)</option>
-              <option value="opt2_dyn5_comp">Option #2: Dynamic 5% Equity (SL 16%, TSL 10%@12%, High, MP 25)</option>
-              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, Close, MP 30)</option>
-              <option value="opt_cons_1y">Conservative 1Y (SL 8%, TSL 10%@15%, BE 10%, MP 30)</option>
+            <span class="section-pill pill-backtest">BACKTESTER</span>
+            <span id="btConfigTitle">Backtest Configuration — Strategy 1: 52W Weekly Breakout</span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label for="btPreset" style="font-size:12px; color:var(--text-muted); font-weight:600;">Setting option</label>
+            <select id="btPreset" title="Setting option applied to Backtest & Screener">
+              <option value="opt1_fixed_1y">Option #1: Fixed ₹10k (SL 14%, TSL 6%@8%, TP 15000%, Intraday, MP 30)</option>
+              <option value="opt2_dyn5_comp" selected>Option #2: Dynamic 2% Equity (SL 16%, TSL 10%@12%, TP 15000%, Intraday, MP 25, Inst+OBV)</option>
+              <option value="opt2b_dyn3_pf">Option #2b: Dynamic 3.33% Equity (SL 16%, TSL 10%@12%, TP 15000%, Intraday, MP 30)</option>
+              <option value="opt_cons_1y">Conservative 1Y (SL 8%, TSL 10%@15%, TP 15000%, Intraday, BE 10%, MP 30)</option>
               <option value="default">Preset: Strategy Default</option>
             </select>
             <span class="speed-badge hidden" id="btSpeedBadge"></span>
-            <button class="btn btn-primary" id="btnRunBacktest">⚡ Run Backtest</button>
+            <button class="btn btn-backtest" id="btnRunBacktest">⚡ Run Backtest</button>
             <button type="button" class="btn btn-sm" id="btnToggleBtCard" title="Collapse or expand configuration box">▲ Hide Config</button>
           </div>
         </div>
@@ -299,17 +325,17 @@
               <div class="field">
                 <label>Position Sizing Mode</label>
                 <select id="btSizingMode">
-                  <option value="fixed" selected>Fixed ₹ Per Stock</option>
-                  <option value="equity_pct">Dynamic % of Equity (Compounding)</option>
+                  <option value="fixed">Fixed ₹ Per Stock</option>
+                  <option value="equity_pct" selected>Dynamic % of Equity (Compounding)</option>
                 </select>
               </div>
-              <div class="field hidden" id="btEquityPctField">
+              <div class="field" id="btEquityPctField">
                 <label>% of Current Equity / Stock</label>
-                <input type="number" id="btEquityPct" value="3.33" min="0.5" max="100" step="0.25" />
+                <input type="number" id="btEquityPct" value="2" min="0.5" max="100" step="0.25" />
               </div>
               <div class="field">
                 <label>Max Concurrent Stocks</label>
-                <input type="number" id="btMaxPositions" value="20" min="1" max="500" step="1" />
+                <input type="number" id="btMaxPositions" value="25" min="1" max="500" step="1" />
               </div>
               <div class="field">
                 <label>Slippage (%)</label>
@@ -336,19 +362,19 @@
             <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
               <div class="field">
                 <label>Stop Loss % (0 = Off)</label>
-                <input type="number" id="btSlPct" value="8.0" min="0" max="90" step="0.5" />
+                <input type="number" id="btSlPct" value="16" min="0" max="90" step="0.5" />
               </div>
               <div class="field">
                 <label>Take Profit % (0 = Off)</label>
-                <input type="number" id="btTpPct" value="25.0" min="0" max="500" step="1" />
+                <input type="number" id="btTpPct" value="15000" min="0" max="50000" step="10" />
               </div>
               <div class="field">
                 <label>Trailing SL %</label>
-                <input type="number" id="btTslPct" value="10.0" min="0" max="90" step="0.5" />
+                <input type="number" id="btTslPct" value="10" min="0" max="90" step="0.5" />
               </div>
               <div class="field">
                 <label>Trailing Activation % (0 = Immediate)</label>
-                <input type="number" id="btTslAct" value="0.0" min="0" max="200" step="1" />
+                <input type="number" id="btTslAct" value="12" min="0" max="200" step="1" />
               </div>
               <div class="field">
                 <label>Trail From Reference</label>
@@ -408,21 +434,23 @@
               <div class="field">
                 <label title="Optional Layer 2 institutional buyer filter applied AFTER Layer 1 conditions">Layer 2: Institutional Filter</label>
                 <select id="btLayer2">
-                  <option value="none" selected>Off (Layer 1 Only)</option>
+                  <option value="none">Off (Layer 1 Only)</option>
                   <option value="near_52h_15">Near 52W High (-15%)</option>
                   <option value="inst_obv">Inst. Leadership + OBV↑</option>
-                  <option value="inst_trend_obv">Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
+                  <option value="inst_trend_obv" selected>Inst. Trend (52W + 50SMA↑ + OBV↑)</option>
                   <option value="inst_vol_10d">Inst. High Hit Rate (+10D 1.5x Vol)</option>
                   <option value="inst_fvg_15d">Inst. Imbalance (52W + Bullish FVG)</option>
                 </select>
               </div>
-              <div class="field">
+              <div class="field" style="grid-column: 1 / -1;">
                 <label>Quick Range</label>
-                <div class="range-pills">
+                <div class="range-pills range-pills-inline">
                   <button type="button" class="btn btn-sm range-btn" data-years="1">1Y</button>
                   <button type="button" class="btn btn-sm range-btn" data-years="2">2Y</button>
                   <button type="button" class="btn btn-sm range-btn" data-years="3">3Y</button>
                   <button type="button" class="btn btn-sm range-btn" data-years="5">5Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="7">7Y</button>
+                  <button type="button" class="btn btn-sm range-btn" data-years="10">10Y</button>
                   <button type="button" class="btn btn-sm range-btn" data-years="0">Max</button>
                 </div>
               </div>
@@ -497,6 +525,7 @@
                   <th data-col="holding_days">Days</th>
                   <th data-col="exit_reason">Exit Reason</th>
                   <th>Chart</th>
+                  <th>Paper</th>
                 </tr>
               </thead>
               <tbody id="tradesBody"></tbody>
@@ -506,7 +535,697 @@
       </div>
     </section>
 
-    <!-- TAB 3: DATA & UNIVERSES -->
+    <!-- TAB 3: PAPER TRADING & REPLAY DASHBOARD -->
+    <section id="paperTab" class="hidden">
+      <!-- Top Paper Control Card -->
+      <div class="card card-paper">
+        <div class="card-title">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <span class="section-pill pill-paper">LIVE &amp; GTT TRADING</span>
+            <span>Paper Trading &amp; Replay Engine</span>
+            <span class="status-pill" id="paperModePill" style="padding:3px 10px; font-size:11.5px;">
+              <span class="status-dot ok" id="paperModeDot"></span>
+              <span id="paperModeText">LIVE MODE</span>
+            </span>
+            <span class="speed-badge hidden" id="paperEventBadge"></span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label class="checkbox-row" style="padding:0 4px;" title="Automatically queue strategy signals for Next Trading Day Open when stepping Replay or syncing Live data">
+              <input type="checkbox" id="ptAutoTradeToggle" checked />
+              Auto-Trade Signals
+            </label>
+            <button type="button" class="btn btn-sm btn-cyan" id="btnPaperSyncRules" title="Copy active Strategy, Universe, Preset, SL/TSL/TP, MP & Layer 2 rules from Screener/Backtester">⇄ Sync Rules</button>
+            <button type="button" class="btn btn-sm btn-amber" id="btnPaperPushGtt" title="Push latest active SL / Trailing SL GTT levels now">📡 Push GTT Updates</button>
+            <button type="button" class="btn btn-sm btn-success" id="btnPaperSyncData" title="Process new trading days through latest local DB date">↻ Sync Data</button>
+            <button type="button" class="btn btn-sm" id="btnPaperToggleSettings">⚙ Settings &amp; Tax</button>
+            <button type="button" class="btn btn-sm btn-danger" id="btnPaperReset">↺ Reset</button>
+          </div>
+        </div>
+
+        <div class="paper-rules-strip" id="paperRulesStrip">Loading paper trading rules...</div>
+
+        <!-- Replay Mode Bar -->
+        <div class="replay-bar">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" id="btnPaperLiveMode">● Live</button>
+            <button type="button" class="btn btn-sm" id="btnPaperReplayMode">⏪ Replay</button>
+            <span class="replay-sep"></span>
+            <label style="font-size:11.5px; color:var(--text-muted);">Start:</label>
+            <input type="date" id="ptReplayStart" style="padding:4px 8px; font-size:12px;" />
+            <label style="font-size:11.5px; color:var(--text-muted);">End:</label>
+            <input type="date" id="ptReplayEnd" style="padding:4px 8px; font-size:12px;" />
+            <button type="button" class="btn btn-sm btn-primary" id="btnPaperStartReplay" title="Start a fresh Replay session from the chosen Start Date">▶ Start Replay</button>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btnPaperStep1" title="Advance 1 trading day (fills pending orders at Open, checks SL/TSL/TP exits, queues signals)">Next Day ▶</button>
+            <button type="button" class="btn btn-sm" id="btnPaperStep5" title="Advance 5 trading days">+5D</button>
+            <button type="button" class="btn btn-sm" id="btnPaperAutoPlay" title="Auto-step through trading days">▶ Auto-Play</button>
+            <select id="ptPlaySpeed" style="padding:4px 6px; font-size:11.5px;" title="Auto-Play step interval">
+              <option value="1500">Slow (1.5s)</option>
+              <option value="700" selected>Normal (0.7s)</option>
+              <option value="250">Fast (0.25s)</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="btnPaperFastForward" title="Process all days up to Replay End / latest DB date">⏭ End</button>
+            <button type="button" class="btn btn-sm" id="btnPaperScanReplayDate" title="Open Stock Screener filtered to the current paper/replay date">🔍 Scan Date</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Settings, Risk & Indian Charges/Tax Panel -->
+        <div id="paperSettingsBody" class="hidden" style="margin-top:14px;">
+          <div class="split-grid">
+            <div class="sub-panel">
+              <h4>Account, Sizing &amp; Risk Rules</h4>
+              <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                <div class="field"><label>Max Capital (₹)</label><input type="number" id="ptCfgMaxCapital" step="10000" min="1000" /></div>
+                <div class="field"><label>Per Stock Base (₹)</label><input type="number" id="ptCfgPerStock" step="1000" min="500" /></div>
+                <div class="field">
+                  <label>Sizing Mode</label>
+                  <select id="ptCfgSizingMode">
+                    <option value="fixed">Fixed ₹ Per Stock</option>
+                    <option value="equity_pct">Dynamic % of Equity</option>
+                  </select>
+                </div>
+                <div class="field"><label>Equity % / Stock</label><input type="number" id="ptCfgEquityPct" step="0.25" min="0.5" max="100" /></div>
+                <div class="field"><label>Max Concurrent Stocks</label><input type="number" id="ptCfgMaxPos" min="1" max="500" /></div>
+                <div class="field"><label>Slippage (%)</label><input type="number" id="ptCfgSlippage" step="0.05" min="0" max="5" /></div>
+                <div class="field"><label>Stop Loss % (0=Off)</label><input type="number" id="ptCfgSl" step="0.5" min="0" max="90" /></div>
+                <div class="field"><label>Take Profit % (0=Off)</label><input type="number" id="ptCfgTp" step="10" min="0" max="50000" /></div>
+                <div class="field"><label>Trailing SL %</label><input type="number" id="ptCfgTsl" step="0.5" min="0" max="90" /></div>
+                <div class="field"><label>TSL Activation %</label><input type="number" id="ptCfgTslAct" step="1" min="0" max="200" /></div>
+                <div class="field">
+                  <label>Trail Ref</label>
+                  <select id="ptCfgTrailRef">
+                    <option value="high">Highest High</option>
+                    <option value="close">Highest Close</option>
+                  </select>
+                </div>
+                <div class="field"><label>Breakeven Trigger %</label><input type="number" id="ptCfgBe" step="1" min="0" max="100" /></div>
+                <div class="field">
+                  <label>Entry Price Mode</label>
+                  <select id="ptCfgEntryMode">
+                    <option value="next_open">Next Trading Day Open</option>
+                    <option value="signal_close">Signal Day Close</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>SL/TP Trigger Mode</label>
+                  <select id="ptCfgExitExec">
+                    <option value="intraday">Intraday Exact SL / GTT Trigger</option>
+                    <option value="close">Daily Close Only</option>
+                  </select>
+                </div>
+                <div class="field" style="grid-column: 1 / -1;">
+                  <label>GTT Push Webhook URL (Optional POST notification on TSL/GTT updates)</label>
+                  <input type="text" id="ptCfgGttWebhook" placeholder="https://your-webhook.example/gtt-update (leave blank for in-app GTT log only)" />
+                </div>
+              </div>
+              <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:6px;">
+                <label class="checkbox-row"><input type="checkbox" id="ptCfgEnableTsl" /> Enable Trailing SL</label>
+                <label class="checkbox-row"><input type="checkbox" id="ptCfgGttEnabled" checked /> Auto GTT &amp; TSL Push Updates</label>
+                <label class="checkbox-row" title="Automatically fetch 1m/5m Yahoo intraday bars for recent exits (last 59 days) to verify exact clock time & SL/TP chronological hit"><input type="checkbox" id="ptCfgVerifyIntraday" checked /> Auto-Verify Real Exits (1m/5m)</label>
+                <label class="checkbox-row"><input type="checkbox" id="ptCfgReinvest" /> Reinvest Profits</label>
+              </div>
+            </div>
+
+            <div class="sub-panel">
+              <h4>Brokerage &amp; Statutory Charges (NSE Delivery)</h4>
+              <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                <div class="field"><label>Brokerage % / Order</label><input type="number" id="ptChgBrokPct" step="0.01" min="0" /></div>
+                <div class="field"><label>Brokerage Cap ₹ (0=None)</label><input type="number" id="ptChgBrokCap" step="1" min="0" /></div>
+                <div class="field"><label>Flat Brokerage ₹ (if &gt;0)</label><input type="number" id="ptChgBrokFlat" step="1" min="0" /></div>
+                <div class="field"><label>DP Charge Sell ₹ (incl GST)</label><input type="number" id="ptChgDp" step="0.1" min="0" /></div>
+                <div class="field"><label>STT Buy %</label><input type="number" id="ptChgSttBuy" step="0.01" min="0" /></div>
+                <div class="field"><label>STT Sell %</label><input type="number" id="ptChgSttSell" step="0.01" min="0" /></div>
+                <div class="field"><label>Exchange Txn % (NSE)</label><input type="number" id="ptChgExch" step="0.0001" min="0" /></div>
+                <div class="field"><label>SEBI Turnover %</label><input type="number" id="ptChgSebi" step="0.0001" min="0" /></div>
+                <div class="field"><label>Stamp Duty Buy %</label><input type="number" id="ptChgStamp" step="0.001" min="0" /></div>
+                <div class="field"><label>GST % (Brok+Exch+SEBI)</label><input type="number" id="ptChgGst" step="1" min="0" /></div>
+              </div>
+              <p class="section-sub" style="margin-top:8px;">Defaults match typical Indian NSE CNC delivery rates (Zerodha ₹0 brokerage, 0.1% STT buy/sell, 0.015% stamp buy, ₹15.34 DP on sell).</p>
+            </div>
+
+            <div class="sub-panel">
+              <h4>Income Tax Schedule (Indian Equity)</h4>
+              <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                <div class="field"><label>STCG Tax % (≤ 365d)</label><input type="number" id="ptChgStcg" step="0.5" min="0" max="60" /></div>
+                <div class="field"><label>LTCG Tax % (&gt; 365d)</label><input type="number" id="ptChgLtcg" step="0.5" min="0" max="60" /></div>
+                <div class="field"><label>Annual LTCG Exemption ₹</label><input type="number" id="ptChgLtcgEx" step="5000" min="0" /></div>
+              </div>
+              <label class="checkbox-row" style="margin-top:6px;">
+                <input type="checkbox" id="ptChgApplyEx" checked />
+                Apply Annual ₹1.25L LTCG Exemption per FY
+              </label>
+              <p class="section-sub" style="margin-top:6px;">
+                Short-term capital losses offset STCG first, then LTCG within each Indian Financial Year (Apr–Mar). Never produces negative tax.
+              </p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+                <button type="button" class="btn btn-primary btn-sm" id="btnPaperSaveSettings">💾 Save Settings</button>
+                <button type="button" class="btn btn-sm" id="btnPaperResetWithSettings">↺ Apply &amp; Reset Account</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Paper Trading KPI Strip -->
+      <div class="kpi-grid-single" id="paperKpiGrid"></div>
+
+      <!-- Dashboard Sub-Tabs -->
+      <div class="sub-tabs" id="paperSubTabs">
+        <button type="button" class="sub-tab-btn active" data-ptab="ptOverviewPanel">📈 Overview &amp; Equity</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptOpenPanel">🟢 Open Positions (<span id="ptOpenCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptGttPanel">🛡️ GTT Orders &amp; Pushes (<span id="ptGttCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptOrdersPanel">📋 Order Book (<span id="ptOrderCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptClosedPanel">✅ Closed Trades (<span id="ptClosedCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptMonthlyPanel">📅 Monthly Results</button>
+        <button type="button" class="sub-tab-btn" data-ptab="ptYearlyPanel">📆 Yearly &amp; Tax</button>
+      </div>
+
+      <!-- Sub-panel: Overview -->
+      <div id="ptOverviewPanel" class="pt-panel">
+        <div class="card">
+          <div class="card-title">
+            <span>Paper Portfolio Equity Curve &amp; Drawdown (Net of Brokerage &amp; Charges)</span>
+            <span id="ptOverviewMeta" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+          <div id="paperEquityChart" style="width:100%; height:330px;"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">
+            <span>Monthly Net vs Post-Tax P&amp;L</span>
+            <span style="font-size:12px; color:var(--text-muted);">Realized closed trades per month</span>
+          </div>
+          <div id="paperOverviewMonthlyChart" style="width:100%; height:240px;"></div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Open Positions -->
+      <div id="ptOpenPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <div><strong>Open Paper Positions</strong> <span id="ptOpenSub" style="color:var(--text-muted); font-size:12px; margin-left:8px;"></span></div>
+            <input type="text" id="ptOpenSearch" placeholder="Filter symbol..." style="width:170px;" />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Src</th>
+                  <th>Signal Date</th>
+                  <th>Entry Date</th>
+                  <th>Entry ₹</th>
+                  <th>LTP ₹</th>
+                  <th>Qty</th>
+                  <th>Invested ₹</th>
+                  <th>Init SL ₹</th>
+                  <th>Active SL/TSL ₹</th>
+                  <th>SL Dist %</th>
+                  <th>Peak ₹</th>
+                  <th>Target ₹</th>
+                  <th>GTT</th>
+                  <th>Days</th>
+                  <th>Unrealized P&amp;L ₹</th>
+                  <th>Ret %</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ptOpenBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: GTT Orders & Push Updates -->
+      <div id="ptGttPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <strong>GTT Orders (Good-Till-Triggered · Auto-Updated on TSL Change)</strong>
+              <select id="ptGttStatusFilter">
+                <option value="ALL">All Status</option>
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="TRIGGERED">TRIGGERED</option>
+                <option value="CANCELLED">CANCELLED</option>
+              </select>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="ptGttSearch" placeholder="Search symbol / GTT ID..." style="width:190px;" />
+              <button type="button" class="btn btn-sm btn-amber" id="btnPaperPushGttPanel">📡 Push Active GTTs Now</button>
+              <button type="button" class="btn btn-sm" id="btnExportPaperGttCsv">⬇ Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:360px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>GTT ID</th>
+                  <th>Symbol</th>
+                  <th>Qty</th>
+                  <th>Entry ₹</th>
+                  <th>Init SL ₹</th>
+                  <th>Active Trigger SL ₹</th>
+                  <th>Target ₹</th>
+                  <th>Type</th>
+                  <th>Pushes</th>
+                  <th>Last Pushed</th>
+                  <th>Status</th>
+                  <th>Trigger Info</th>
+                </tr>
+              </thead>
+              <tbody id="ptGttBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="table-toolbar">
+            <strong>Live GTT Modification &amp; Trigger Push Feed</strong>
+            <span style="color:var(--text-muted); font-size:12px;">Automatically pushes whenever TSL / Breakeven SL ratchets up or GTT executes</span>
+          </div>
+          <div class="table-wrap" style="max-height:280px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Push ID</th>
+                  <th>Date</th>
+                  <th>Timestamp</th>
+                  <th>GTT ID</th>
+                  <th>Symbol</th>
+                  <th>Action</th>
+                  <th>Prev SL ₹</th>
+                  <th>New SL / Exec ₹</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody id="ptGttPushBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Order Book -->
+      <div id="ptOrdersPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <strong>Paper Order Book</strong>
+              <select id="ptOrderStatusFilter">
+                <option value="ALL">All Status</option>
+                <option value="PENDING">Pending (Queued)</option>
+                <option value="FILLED">Filled</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+              <select id="ptOrderSideFilter">
+                <option value="ALL">Buy &amp; Sell</option>
+                <option value="BUY">BUY</option>
+                <option value="SELL">SELL</option>
+              </select>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="ptOrderSearch" placeholder="Search symbol..." style="width:170px;" />
+              <button class="btn btn-sm" id="btnExportPaperOrdersCsv">⬇ Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th>Type</th>
+                  <th>Src</th>
+                  <th>Signal Date</th>
+                  <th>Exec / Sched Date</th>
+                  <th>Qty</th>
+                  <th>Price ₹</th>
+                  <th>Gross Value ₹</th>
+                  <th>Charges ₹</th>
+                  <th>Status</th>
+                  <th>Note</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="ptOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Closed Trades & Tax -->
+      <div id="ptClosedPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <strong>Closed Paper Trades &amp; Charges/Tax Ledger</strong>
+              <select id="ptClosedReasonFilter">
+                <option value="ALL">All Exits</option>
+                <option value="Trailing SL">Trailing SL</option>
+                <option value="Breakeven SL">Breakeven SL</option>
+                <option value="Stop Loss">Stop Loss</option>
+                <option value="Take Profit">Take Profit</option>
+                <option value="Manual Exit">Manual Exit</option>
+              </select>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="ptClosedSearch" placeholder="Search symbol..." style="width:170px;" />
+              <button type="button" class="btn btn-sm btn-amber" id="btnPaperVerifyExits" title="Evaluate closed intraday exits with 1m/5m candles for exact clock time and SL vs TP chronological order">⏱ Verify Real Exits (1m/5m)</button>
+              <button class="btn btn-sm" id="btnExportPaperTradesCsv">⬇ Export CSV</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Src</th>
+                  <th>Signal Date</th>
+                  <th>Entry Date</th>
+                  <th>Entry ₹</th>
+                  <th>Exit Date</th>
+                  <th>Exit ₹</th>
+                  <th>Qty</th>
+                  <th>Days</th>
+                  <th>Term</th>
+                  <th>Gross P&amp;L ₹</th>
+                  <th>Charges ₹</th>
+                  <th>Net P&amp;L ₹</th>
+                  <th>Est. Tax ₹</th>
+                  <th>Post-Tax ₹</th>
+                  <th>Ret %</th>
+                  <th>Max %</th>
+                  <th>Exit Reason</th>
+                  <th>Chart</th>
+                </tr>
+              </thead>
+              <tbody id="ptClosedBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Monthly Results -->
+      <div id="ptMonthlyPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="card-title">
+            <span>Monthly Performance (P&amp;L, Brokerage, Est. Tax &amp; Return %)</span>
+            <button class="btn btn-sm" id="btnExportPaperMonthlyCsv">⬇ Export CSV</button>
+          </div>
+          <div id="paperMonthlyChart" style="width:100%; height:270px; margin-bottom:14px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Month</th>
+                  <th>Trades</th>
+                  <th>Wins</th>
+                  <th>Losses</th>
+                  <th>Win %</th>
+                  <th>Gross P&amp;L ₹</th>
+                  <th>Charges ₹</th>
+                  <th>Net P&amp;L ₹</th>
+                  <th>Est. Tax ₹</th>
+                  <th>Post-Tax ₹</th>
+                  <th>Ending Equity ₹</th>
+                  <th>Return %</th>
+                  <th>Max DD %</th>
+                </tr>
+              </thead>
+              <tbody id="ptMonthlyBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Yearly & Tax Results -->
+      <div id="ptYearlyPanel" class="pt-panel hidden">
+        <div class="card">
+          <div class="card-title">
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <span>Yearly Performance &amp; Indian Capital Gains Tax Summary</span>
+              <div style="display:inline-flex; gap:4px;">
+                <button type="button" class="btn btn-sm btn-primary" id="btnYearBasisFY">Indian FY (Apr–Mar)</button>
+                <button type="button" class="btn btn-sm" id="btnYearBasisCal">Calendar Year</button>
+              </div>
+            </div>
+            <button class="btn btn-sm" id="btnExportPaperYearlyCsv">⬇ Export CSV</button>
+          </div>
+          <div id="paperYearlyChart" style="width:100%; height:270px; margin-bottom:14px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Trades</th>
+                  <th>Wins</th>
+                  <th>Losses</th>
+                  <th>Win %</th>
+                  <th>Gross P&amp;L ₹</th>
+                  <th>Charges ₹</th>
+                  <th>Net P&amp;L ₹</th>
+                  <th>STCG Net ₹</th>
+                  <th>LTCG Net ₹</th>
+                  <th>LTCG Exempt ₹</th>
+                  <th>STCG Tax ₹</th>
+                  <th>LTCG Tax ₹</th>
+                  <th>Total Tax ₹</th>
+                  <th>Post-Tax ₹</th>
+                  <th>Ending Equity ₹</th>
+                  <th>Return %</th>
+                  <th>Max DD %</th>
+                </tr>
+              </thead>
+              <tbody id="ptYearlyBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3B: PRODUCTION DHAN LIVE MIRROR & TRACKER JOB -->
+    <section id="dhanProdTab" class="hidden">
+      <!-- Active Production Strategy Card -->
+      <div class="card card-dhan">
+        <div class="card-title">
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <span class="section-pill pill-dhan">PRODUCTION · DHANHQ V2</span>
+            <span>Live Trading Bridge &amp; GTT Mirror</span>
+            <span class="status-pill" id="dhanModePill" style="padding:3px 10px; font-size:11.5px;">
+              <span class="status-dot" id="dhanLiveDot"></span>
+              <span id="dhanModeText">DRY_RUN (Safe Mode)</span>
+            </span>
+            <span class="speed-badge hidden" id="dhanJobBadge">Job Idle</span>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-cyan" id="btnDhanLockStrategy" title="Lock active Paper/Screener strategy & Option preset as the Production Strategy">🔒 Lock Current Strategy as Prod</button>
+            <button type="button" class="btn btn-sm btn-amber" id="btnDhanSyncPaper" title="Immediately mirror any un-mirrored Paper Open Positions & GTTs to Dhan">🔄 Mirror Paper &amp; GTT Now</button>
+            <button type="button" class="btn btn-sm btn-success" id="btnDhanPollNow" title="Poll Dhan holdings, positions, fund limit & Forever GTT status now">▶ Run Tracker Job Now</button>
+            <button type="button" class="btn btn-sm btn-danger" id="btnDhanKillSwitch" title="Emergency Kill Switch: immediately disarm LIVE execution & pause Paper auto-mirroring">🛑 KILL SWITCH</button>
+          </div>
+        </div>
+
+        <div class="paper-rules-strip" id="dhanProdStratStrip" style="border-left:3px solid #ec4899;">
+          Loading active production strategy...
+        </div>
+
+        <div class="split-grid" style="margin-top:10px;">
+          <div class="sub-panel">
+            <h4>DhanHQ v2 Account &amp; Execution Mode</h4>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+              <div class="field"><label>Dhan Client ID</label><input type="text" id="dhanClientId" placeholder="e.g. 1100..." /></div>
+              <div class="field"><label>Dhan Access Token (JWT)</label><input type="text" id="dhanAccessToken" placeholder="Paste Dhan access-token or set DHAN_ACCESS_TOKEN" /></div>
+              <div class="field">
+                <label>Execution Mode</label>
+                <select id="dhanExecMode">
+                  <option value="DRY_RUN" selected>DRY_RUN (Simulate Payloads Safely)</option>
+                  <option value="LIVE">LIVE (Real DhanHQ Orders &amp; Forever GTT)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Order Type / Product</label>
+                <select id="dhanOrderType">
+                  <option value="MARKET" selected>MARKET (Immediate Fill) · CNC</option>
+                  <option value="LIMIT">LIMIT (At Paper Entry Price) · CNC</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:8px;">
+              <label class="checkbox-row" title="Automatically mirror Live Paper entries, TSL ratchets & closes immediately to Dhan"><input type="checkbox" id="dhanFollowPaper" checked /> Follow Paper Trades &amp; GTT Pushes</label>
+              <label class="checkbox-row" style="color:var(--red); font-weight:700;" title="Must be checked along with LIVE mode to send real money orders to Dhan"><input type="checkbox" id="dhanArmed" /> ARM Real Dhan Execution</label>
+            </div>
+          </div>
+
+          <div class="sub-panel">
+            <h4>Risk Guardrails &amp; Background Live Tracker Job</h4>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+              <div class="field"><label>Max Order Value (₹)</label><input type="number" id="dhanMaxVal" value="50000" min="1000" step="5000" /></div>
+              <div class="field"><label>Max Daily Orders</label><input type="number" id="dhanMaxOrders" value="15" min="1" max="200" /></div>
+              <div class="field"><label>GTT Limit Slippage (%)</label><input type="number" id="dhanGttSlip" value="0.5" min="0.1" max="5" step="0.1" /></div>
+              <div class="field"><label>Live Tracker Job Interval (sec)</label><input type="number" id="dhanPollSec" value="60" min="10" max="3600" step="10" /></div>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px;">
+              <label class="checkbox-row"><input type="checkbox" id="dhanJobEnabled" checked /> Background Tracker Job ON</label>
+              <button type="button" class="btn btn-sm btn-primary" id="btnDhanSaveCfg">💾 Save Config</button>
+              <button type="button" class="btn btn-sm" id="btnDhanRefreshScrips" title="Download NSE_EQ securityId master CSV from Dhan">↻ Refresh NSE Scrip Master (<span id="dhanScripCnt">0</span>)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Broker & Job KPI Strip -->
+      <div class="kpi-grid-single" id="dhanKpiGrid"></div>
+
+      <!-- Dhan Sub-Tabs -->
+      <div class="sub-tabs" id="dhanSubTabs">
+        <button type="button" class="sub-tab-btn active" data-dtab="dhParityPanel">📊 Live Parity (Paper vs Dhan)</button>
+        <button type="button" class="sub-tab-btn" data-dtab="dhGttPanel">🛡️ Dhan Forever GTTs (<span id="dhGttCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-dtab="dhOrdersPanel">⚡ Dhan Order &amp; Push Log (<span id="dhOrdCnt">0</span>)</button>
+        <button type="button" class="sub-tab-btn" data-dtab="dhJobPanel">🕒 Live Tracker Job Log (<span id="dhJobCnt">0</span>)</button>
+      </div>
+
+      <!-- Sub-panel: Paper vs Dhan Parity -->
+      <div id="dhParityPanel" class="dh-panel">
+        <div class="card">
+          <div class="table-toolbar">
+            <div>
+              <strong>Live Position &amp; SL/TSL Parity (Paper Live vs Dhan Account)</strong>
+              <span id="dhParityAlertText" style="margin-left:8px; font-size:12px;"></span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Qty</th>
+                  <th>Entry ₹</th>
+                  <th>LTP ₹</th>
+                  <th>Unrealized P&amp;L ₹</th>
+                  <th>Paper GTT ID</th>
+                  <th>Paper Active SL/TSL ₹</th>
+                  <th>Dhan Forever ID</th>
+                  <th>Dhan Trigger SL ₹</th>
+                  <th>Pushes</th>
+                  <th>Dhan Status</th>
+                  <th>Parity</th>
+                </tr>
+              </thead>
+              <tbody id="dhParityBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Dhan Forever GTT Orders -->
+      <div id="dhGttPanel" class="dh-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <strong>Mirrored Dhan Forever / GTT Sell Orders (POST / PUT / DELETE `/v2/forever/orders`)</strong>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Updated At</th>
+                  <th>Symbol</th>
+                  <th>Security ID</th>
+                  <th>Paper GTT ID</th>
+                  <th>Dhan Forever ID</th>
+                  <th>Qty</th>
+                  <th>Trigger SL ₹</th>
+                  <th>Limit ₹</th>
+                  <th>Pushes</th>
+                  <th>Mode</th>
+                  <th>Status</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="dhGttBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Dhan Orders & GTT Push Feed -->
+      <div id="dhOrdersPanel" class="dh-panel hidden">
+        <div class="card">
+          <div class="table-toolbar"><strong>Dhan Execution Orders (`POST /v2/orders`)</strong></div>
+          <div class="table-wrap" style="max-height:300px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Timestamp</th>
+                  <th>Symbol</th>
+                  <th>Sec ID</th>
+                  <th>Side</th>
+                  <th>Qty</th>
+                  <th>Price ₹</th>
+                  <th>Mode</th>
+                  <th>Dhan Order ID</th>
+                  <th>Status</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody id="dhOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <div class="table-toolbar"><strong>Dhan GTT Push &amp; Control Audit Log</strong></div>
+          <div class="table-wrap" style="max-height:260px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Symbol</th>
+                  <th>Action</th>
+                  <th>Paper GTT</th>
+                  <th>Dhan Forever ID</th>
+                  <th>Prev SL ₹</th>
+                  <th>New SL ₹</th>
+                  <th>Mode</th>
+                  <th>Status</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody id="dhPushBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-panel: Background Live Tracker Job History -->
+      <div id="dhJobPanel" class="dh-panel hidden">
+        <div class="card">
+          <div class="table-toolbar">
+            <strong>Background Live Tracker Job Heartbeats (Production Strategy &amp; Dhan Sync Monitor)</strong>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>NSE Market Status</th>
+                  <th>Mode</th>
+                  <th>Broker Connected</th>
+                  <th>Strategy in Production</th>
+                  <th>Option Preset</th>
+                  <th>Active GTTs</th>
+                  <th>Parity Alerts</th>
+                  <th>Summary</th>
+                </tr>
+              </thead>
+              <tbody id="dhJobBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: DATA & UNIVERSES -->
     <section id="dataTab" class="hidden">
       <div class="card">
         <div class="card-title">
@@ -551,15 +1270,19 @@
           <button class="btn btn-sm btn-primary" id="btnTfDaily">Daily</button>
           <button class="btn btn-sm" id="btnTfWeekly">Weekly</button>
           <button class="btn btn-sm" id="btnTfMonthly">Monthly</button>
-          <button class="btn btn-sm" id="btnZoomIn" title="Zoom In">🔍+</button>
-          <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out">🔍−</button>
+          <button class="btn btn-sm" id="btnZoomIn" title="Zoom In Horizontally">X+</button>
+          <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out Horizontally">X−</button>
+          <button class="btn btn-sm" id="btnZoomYIn" title="Zoom In Vertically (Tighten Price Scale)">Y+</button>
+          <button class="btn btn-sm" id="btnZoomYOut" title="Zoom Out Vertically (Expand Price Scale)">Y−</button>
+          <button class="btn btn-sm" id="btnZoomYReset" title="Auto-Fit Vertical Scale to Visible Bars">⇕ Fit Y</button>
           <button class="btn btn-sm" id="btnZoomReset" title="Reset centered on Breakout Day">↺ Center</button>
           <button class="btn btn-sm" id="btnAllHistory">Full History</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btnModalMaximize" title="Maximize or restore chart window size vertically and horizontally">⛶ Maximize</button>
           <a id="modalMaxLink" href="#" target="_blank" class="btn btn-sm" title="Open interactive chart maximized in a new tab">
-            ↗ Maximize Chart
+            ↗ New Tab
           </a>
           <a id="modalTvLink" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-primary" title="Expand chart on TradingView (NSE)">
-            ⛶ Expand (TradingView)
+            ⛶ TradingView
           </a>
           <button class="btn btn-sm btn-danger" id="btnCloseModal">✕ Close</button>
         </div>
@@ -568,6 +1291,20 @@
       <div class="modal-chart-area">
         <div id="popupChartDiv" style="width:100%; height:100%;"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- Place Manual Paper Order Modal -->
+  <div class="modal-backdrop hidden" id="paperOrderModal">
+    <div class="modal-box" style="width:min(620px, 94vw); height:auto; max-height:92vh;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span id="poModalTitle">Place Paper Order</span>
+          <span class="badge badge-open" id="poModalBadge">BUY</span>
+        </div>
+        <button class="btn btn-sm btn-danger" id="btnClosePaperOrderModal">✕ Close</button>
+      </div>
+      <div style="padding:16px; overflow-y:auto;" id="poModalBody">Loading order preview...</div>
     </div>
   </div>
 
@@ -581,6 +1318,6 @@
     <div class="hover-card-chart" id="hoverCardChart"></div>
   </div>
 
-  <script src="/static/app.js?v=20261218h"></script>
+  <script src="/static/app.js?v=20261223b"></script>
 </body>
 </html>

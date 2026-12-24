@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chart — Swing BO 61</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261218h" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261220a" />
   <script src="/static/plotly.min.js"></script>
-  <script src="/static/chart_renderer.js?v=20261218h"></script>
+  <script src="/static/chart_renderer.js?v=20261220a"></script>
   <style>
     html, body {
       height: 100%;
@@ -34,10 +34,14 @@
         <button class="btn btn-sm btn-primary" id="btnTfDaily">Daily</button>
         <button class="btn btn-sm" id="btnTfWeekly">Weekly</button>
         <button class="btn btn-sm" id="btnTfMonthly">Monthly</button>
-        <button class="btn btn-sm" id="btnZoomIn" title="Zoom In">🔍+</button>
-        <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out">🔍−</button>
+        <button class="btn btn-sm" id="btnZoomIn" title="Zoom In Horizontally">X+</button>
+        <button class="btn btn-sm" id="btnZoomOut" title="Zoom Out Horizontally">X−</button>
+        <button class="btn btn-sm" id="btnZoomYIn" title="Zoom In Vertically">Y+</button>
+        <button class="btn btn-sm" id="btnZoomYOut" title="Zoom Out Vertically">Y−</button>
+        <button class="btn btn-sm" id="btnZoomYReset" title="Auto-Fit Vertical Scale">⇕ Fit Y</button>
         <button class="btn btn-sm" id="btnZoomReset" title="Reset centered on Breakout Day">↺ Center</button>
         <button class="btn btn-sm" id="btnAllHistory">Full History</button>
+        <button class="btn btn-sm btn-theme" id="btnThemeToggle" title="Switch Dark / Light mode">☀️ Light</button>
         <a id="tvLink" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-primary">⛶ TradingView</a>
         <a href="/" class="btn btn-sm">← Back to Dashboard</a>
       </div>
@@ -92,6 +96,23 @@
 
     let currentTf = "daily";
     let showAllHistory = false;
+    let lastChartData = null;
+
+    function applyPageTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      const btn = document.getElementById("btnThemeToggle");
+      if (btn) btn.textContent = theme === "light" ? "🌙 Dark" : "☀️ Light";
+      try { localStorage.setItem("swingbo_theme", theme); } catch (_) {}
+      if (lastChartData) {
+        window.renderSwingChart("fullChartDiv", lastChartData, ctx);
+      }
+    }
+    try {
+      const savedTheme = localStorage.getItem("swingbo_theme") || "dark";
+      document.documentElement.setAttribute("data-theme", savedTheme);
+      const btn = document.getElementById("btnThemeToggle");
+      if (btn) btn.textContent = savedTheme === "light" ? "🌙 Dark" : "☀️ Light";
+    } catch (_) {}
 
     async function loadAndPlot() {
       const params = new URLSearchParams({
@@ -147,6 +168,7 @@
       document.getElementById("tvLink").href = `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(symbol)}`;
 
       ctx.all_history = showAllHistory;
+      lastChartData = data;
       window.renderSwingChart("fullChartDiv", data, ctx);
     }
 
@@ -163,7 +185,14 @@
     document.getElementById("btnTfMonthly").onclick = () => setTf("monthly");
     document.getElementById("btnZoomIn").onclick = () => window.zoomSwingChart("fullChartDiv", 0.65);
     document.getElementById("btnZoomOut").onclick = () => window.zoomSwingChart("fullChartDiv", 1.55);
+    document.getElementById("btnZoomYIn").onclick = () => window.zoomSwingChartY("fullChartDiv", 0.65);
+    document.getElementById("btnZoomYOut").onclick = () => window.zoomSwingChartY("fullChartDiv", 1.55);
+    document.getElementById("btnZoomYReset").onclick = () => window.zoomSwingChartY("fullChartDiv", 0);
     document.getElementById("btnZoomReset").onclick = () => window.zoomSwingChart("fullChartDiv", 0);
+    document.getElementById("btnThemeToggle").onclick = () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+      applyPageTheme(cur);
+    };
     document.getElementById("btnAllHistory").onclick = (e) => {
       showAllHistory = !showAllHistory;
       e.target.classList.toggle("btn-primary", showAllHistory);
